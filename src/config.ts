@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { findScopeMatch } from './utils/scope-match.js';
 
 export enum PermissionTier {
   SAFE = 'SAFE',
@@ -58,30 +59,19 @@ export function getScope(): string[] {
   return currentConfig.scope;
 }
 
+/**
+ * Whether `target` (a hostname, IP address or CIDR range) is in scope.
+ *
+ * An empty scope allows every target here, which passive tools rely on.
+ * Active tools never get that far: the server refuses a DANGEROUS tool that
+ * requires a scope while the scope is empty.
+ */
 export function isInScope(target: string): boolean {
   if (currentConfig.scope.length === 0) {
     return true;
   }
 
-  const normalizedTarget = target.toLowerCase();
-
-  return currentConfig.scope.some(scopeItem => {
-    const normalizedScope = scopeItem.toLowerCase();
-
-    if (normalizedScope.startsWith('*.')) {
-      const domain = normalizedScope.slice(2);
-      return normalizedTarget === domain ||
-             normalizedTarget.endsWith('.' + domain);
-    }
-
-    if (normalizedScope.includes('/')) {
-      return normalizedTarget.startsWith(normalizedScope) ||
-             normalizedTarget.includes(normalizedScope);
-    }
-
-    return normalizedTarget === normalizedScope ||
-           normalizedTarget.endsWith('.' + normalizedScope);
-  });
+  return findScopeMatch(target, currentConfig.scope) !== undefined;
 }
 
 /**

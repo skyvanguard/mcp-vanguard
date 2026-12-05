@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
 import { executeWindows, checkCommandExists } from '../../executor/windows.js';
+import { toCommandTarget, HOST_IP_OR_CIDR } from '../../utils/target.js';
 
 export const pingSweepSchema = z.object({
   target: z.string().describe('Target CIDR range or IP (e.g., "192.168.1.0/24")'),
@@ -26,7 +27,13 @@ export async function pingSweep(input: PingSweepInput): Promise<{
 }> {
   const { target, timeout } = input;
 
-  if (!isInScope(target)) {
+  const checked = toCommandTarget(target, HOST_IP_OR_CIDR);
+  if (!checked.ok) {
+    return { success: false, target, hosts: [], totalAlive: 0, error: checked.error };
+  }
+  const commandTarget = checked.value;
+
+  if (!isInScope(commandTarget)) {
     return {
       success: false,
       target,
@@ -41,7 +48,7 @@ export async function pingSweep(input: PingSweepInput): Promise<{
   // Try nmap on Windows
   const nmapWindows = await checkCommandExists('nmap');
   if (nmapWindows) {
-    const result = await executeWindows('nmap', ['-sn', '-oG', '-', target], { timeout });
+    const result = await executeWindows('nmap', ['-sn', '-oG', '-', commandTarget], { timeout });
     if (result.success || result.stdout) {
       const hosts = parseNmapPingSweep(result.stdout);
       return { success: true, target, hosts, totalAlive: hosts.filter(h => h.alive).length };
@@ -52,7 +59,7 @@ export async function pingSweep(input: PingSweepInput): Promise<{
   if (config.wslEnabled) {
     const nmapWSL = await checkWSLCommandExists('nmap');
     if (nmapWSL) {
-      const result = await executeWSL('nmap', ['-sn', '-oG', '-', target], { timeout });
+      const result = await executeWSL('nmap', ['-sn', '-oG', '-', commandTarget], { timeout });
       if (result.success || result.stdout) {
         const hosts = parseNmapPingSweep(result.stdout);
         return { success: true, target, hosts, totalAlive: hosts.filter(h => h.alive).length };

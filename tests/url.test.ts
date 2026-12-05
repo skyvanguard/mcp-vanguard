@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { extractHost } from '../src/utils/url.js';
+import { isInScope, setScope } from '../src/config.js';
 
 describe('extractHost', () => {
   it('extracts hostname from a well-formed URL', () => {
@@ -19,12 +20,31 @@ describe('extractHost', () => {
     expect(extractHost('https://FUZZ.example.com/')).toBe('test.example.com');
   });
 
-  it('falls back to a regex when URL() throws, returning the matched host', () => {
-    // The space makes new URL() throw; the regex captures up to the first "/" or ":".
-    expect(extractHost('http://exa mple.com/path')).toBe('exa mple.com');
+  it('returns the input unchanged when URL() throws', () => {
+    // The space makes new URL() throw; the scope check then rejects the whole string.
+    expect(extractHost('http://exa mple.com/path')).toBe('http://exa mple.com/path');
   });
 
   it('returns the input unchanged when nothing can be parsed', () => {
     expect(extractHost('example.com')).toBe('example.com');
+  });
+
+  it('returns the input when it parses as a URL with no host', () => {
+    // `example.com:` is read as the scheme, so there is no hostname.
+    expect(extractHost('example.com:8080')).toBe('example.com:8080');
+  });
+
+  // Regression: an unanchored fallback regex used to find a URL anywhere in
+  // the text, so the scope check saw the host in the query string.
+  it('never takes a host from inside a scheme-less string', () => {
+    const input = 'evil.test/?u=https://in-scope.test';
+    expect(extractHost(input)).toBe(input);
+
+    setScope(['in-scope.test']);
+    try {
+      expect(isInScope(extractHost(input))).toBe(false);
+    } finally {
+      setScope([]);
+    }
   });
 });

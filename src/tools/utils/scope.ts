@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { setScope, getScope, isInScope } from '../../config.js';
+import { setScope, getScope } from '../../config.js';
+import {
+  describeIgnoredRules,
+  findScopeMatch,
+  partitionScopeRules
+} from '../../utils/scope-match.js';
 
 export const setScopeSchema = z.object({
   targets: z.array(z.string()).describe('List of in-scope targets (domains, IPs, CIDR ranges)'),
@@ -17,31 +22,48 @@ export type CheckScopeInput = z.infer<typeof checkScopeSchema>;
 export function setScopeTargets(input: SetScopeInput): {
   success: boolean;
   scope: string[];
+  ignored: string[];
   message: string;
 } {
   const { targets, append } = input;
 
-  const normalizedTargets = targets.map(t => t.toLowerCase().trim());
+  // A rule the matcher cannot parse would match nothing yet still count as
+  // a defined scope, so it is reported instead of stored.
+  const { valid, ignored } = partitionScopeRules(targets);
+  const ignoredNote = describeIgnoredRules(ignored);
+
+  // Only invalid rules: keep the current scope rather than clearing it,
+  // which would let passive tools reach any target.
+  if (targets.length > 0 && valid.length === 0) {
+    return {
+      success: false,
+      scope: getScope(),
+      ignored,
+      message: `Scope unchanged: none of the entries is usable.${ignoredNote}`
+    };
+  }
 
   if (append) {
     const currentScope = getScope();
-    const newScope = Array.from(new Set([...currentScope, ...normalizedTargets]));
+    const newScope = Array.from(new Set([...currentScope, ...valid]));
     setScope(newScope);
 
     return {
       success: true,
       scope: newScope,
-      message: `Added ${normalizedTargets.length} targets to scope. Total: ${newScope.length} targets.`
-    };
-  } else {
-    setScope(normalizedTargets);
-
-    return {
-      success: true,
-      scope: normalizedTargets,
-      message: `Scope set to ${normalizedTargets.length} targets.`
+      ignored,
+      message: `Added ${valid.length} targets to scope. Total: ${newScope.length} targets.${ignoredNote}`
     };
   }
+
+  setScope(valid);
+
+  return {
+    success: true,
+    scope: valid,
+    ignored,
+    message: `Scope set to ${valid.length} targets.${ignoredNote}`
+  };
 }
 
 export function checkScopeTarget(input: CheckScopeInput): {
@@ -57,56 +79,15 @@ export function checkScopeTarget(input: CheckScopeInput): {
     return {
       target,
       inScope: true,
-      matchedRule: '(no scope defined - all targets allowed)',
+      matchedRule: '(no scope defined - passive tools accept any target; active tools are disabled until a scope is set)',
       scope
     };
   }
 
-  const normalizedTarget = target.toLowerCase();
-
-  for (const scopeItem of scope) {
-    const normalizedScope = scopeItem.toLowerCase();
-
-    if (normalizedScope.startsWith('*.')) {
-      const domain = normalizedScope.slice(2);
-      if (normalizedTarget === domain || normalizedTarget.endsWith('.' + domain)) {
-        return {
-          target,
-          inScope: true,
-          matchedRule: scopeItem,
-          scope
-        };
-      }
-    }
-
-    if (normalizedScope.includes('/')) {
-      if (normalizedTarget.startsWith(normalizedScope) ||
-          normalizedTarget.includes(normalizedScope)) {
-        return {
-          target,
-          inScope: true,
-          matchedRule: scopeItem,
-          scope
-        };
-      }
-    }
-
-    if (normalizedTarget === normalizedScope ||
-        normalizedTarget.endsWith('.' + normalizedScope)) {
-      return {
-        target,
-        inScope: true,
-        matchedRule: scopeItem,
-        scope
-      };
-    }
-  }
-
-  return {
-    target,
-    inScope: false,
-    scope
-  };
+  const matchedRule = findScopeMatch(target.trim(), scope);
+  return matchedRule === undefined
+    ? { target, inScope: false, scope }
+    : { target, inScope: true, matchedRule, scope };
 }
 
 export function clearScope(): {
@@ -116,7 +97,7 @@ export function clearScope(): {
   setScope([]);
   return {
     success: true,
-    message: 'Scope cleared. All targets are now allowed (use with caution).'
+    message: 'Scope cleared. Passive tools accept any target; active (DANGEROUS) tools are disabled until a scope is set.'
   };
 }
 

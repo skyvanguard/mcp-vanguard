@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
 import { executeWindows, checkCommandExists } from '../../executor/windows.js';
+import { toCommandTarget, HOST_IP_OR_CIDR } from '../../utils/target.js';
 
 export const portScanSchema = z.object({
   target: z.string().describe('Target IP or hostname'),
@@ -29,7 +30,13 @@ export async function portScan(input: PortScanInput): Promise<{
 }> {
   const { target, ports, scanType, timeout } = input;
 
-  if (!isInScope(target)) {
+  const checked = toCommandTarget(target, HOST_IP_OR_CIDR);
+  if (!checked.ok) {
+    return { success: false, target, ports: [], scanType, error: checked.error };
+  }
+  const commandTarget = checked.value;
+
+  if (!isInScope(commandTarget)) {
     return {
       success: false,
       target,
@@ -44,18 +51,18 @@ export async function portScan(input: PortScanInput): Promise<{
   const nmapAvailableWindows = await checkCommandExists('nmap');
 
   if (nmapAvailableWindows) {
-    return runNmapWindows(target, ports, scanType, timeout, startTime);
+    return runNmapWindows(commandTarget, ports, scanType, timeout, startTime);
   }
 
   const config = getConfig();
   if (config.wslEnabled) {
     const nmapAvailableWSL = await checkWSLCommandExists('nmap');
     if (nmapAvailableWSL) {
-      return runNmapWSL(target, ports, scanType, timeout, startTime);
+      return runNmapWSL(commandTarget, ports, scanType, timeout, startTime);
     }
   }
 
-  return runTcpConnect(target, ports, timeout, startTime);
+  return runTcpConnect(commandTarget, ports, timeout, startTime);
 }
 
 async function runNmapWindows(

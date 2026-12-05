@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
 import { executeWindows, checkCommandExists } from '../../executor/windows.js';
+import { toCommandTarget, HOST_OR_IP, HOSTNAME_ONLY } from '../../utils/target.js';
 
 export const dnsZoneTransferSchema = z.object({
   domain: z.string().describe('Target domain to attempt zone transfer'),
@@ -28,20 +29,38 @@ export async function dnsZoneTransfer(input: DnsZoneTransferInput): Promise<{
   error?: string;
 }> {
   const { domain, nameserver, timeout } = input;
+  const failure = (error: string) => ({
+    success: false,
+    domain,
+    transferSucceeded: false,
+    records: [],
+    nameserversTested: [],
+    error
+  });
 
-  if (!isInScope(domain)) {
-    return {
-      success: false,
-      domain,
-      transferSucceeded: false,
-      records: [],
-      nameserversTested: [],
-      error: `Domain ${domain} is not in scope. Use vanguard_set_scope first.`
-    };
+  const checkedDomain = toCommandTarget(domain, HOSTNAME_ONLY, 'domain');
+  if (!checkedDomain.ok) {
+    return failure(checkedDomain.error);
+  }
+  const commandDomain = checkedDomain.value;
+
+  if (!isInScope(commandDomain)) {
+    return failure(`Domain ${domain} is not in scope. Use vanguard_set_scope first.`);
   }
 
-  // Get nameservers to test
-  const nameservers = nameserver ? [nameserver] : await getNS(domain, timeout);
+  // The nameserver is checked as a hostname or IP but not against the scope:
+  // a domain's nameservers are usually run by a DNS provider, not the target.
+  let nameservers: string[];
+  if (nameserver) {
+    const checkedNs = toCommandTarget(nameserver, HOST_OR_IP, 'nameserver');
+    if (!checkedNs.ok) {
+      return failure(checkedNs.error);
+    }
+    nameservers = [checkedNs.value];
+  } else {
+    nameservers = await getNS(commandDomain, timeout);
+  }
+
   if (nameservers.length === 0) {
     return {
       success: false,
@@ -60,7 +79,7 @@ export async function dnsZoneTransfer(input: DnsZoneTransferInput): Promise<{
     if (config.wslEnabled) {
       const digAvailable = await checkWSLCommandExists('dig');
       if (digAvailable) {
-        const result = await executeWSL('dig', ['AXFR', domain, `@${ns}`], { timeout });
+        const result = await executeWSL('dig', ['AXFR', commandDomain, `@${ns}`], { timeout });
         if (result.stdout && !result.stdout.includes('Transfer failed') && !result.stdout.includes('; Transfer failed')) {
           const records = parseDigAxfr(result.stdout);
           if (records.length > 0) {
@@ -73,7 +92,7 @@ export async function dnsZoneTransfer(input: DnsZoneTransferInput): Promise<{
     // Try nslookup on Windows (limited AXFR support)
     const nslookupAvailable = await checkCommandExists('nslookup');
     if (nslookupAvailable) {
-      const result = await executeWindows('nslookup', ['-type=AXFR', domain, ns], { timeout });
+      const result = await executeWindows('nslookup', ['-type=AXFR', commandDomain, ns], { timeout });
       if (result.stdout && !result.stdout.includes('refused')) {
         const records = parseNslookupAxfr(result.stdout);
         if (records.length > 0) {
@@ -112,7 +131,12 @@ async function getNS(domain: string, timeout: number): Promise<string[]> {
       Answer?: Array<{ data: string }>;
     };
 
-    return (data.Answer || []).map(a => a.data.replace(/\.$/, ''));
+    // NS records come from the target's own DNS: keep only well-formed names,
+    // since each one becomes a command-line argument.
+    return (data.Answer || []).flatMap(answer => {
+      const checked = toCommandTarget(answer.data, HOST_OR_IP);
+      return checked.ok ? [checked.value] : [];
+    });
   } catch {
     return [];
   }

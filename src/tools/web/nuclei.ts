@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
-import { extractHost } from '../../utils/url.js';
+import { formatTarget, parseTarget } from '../../utils/target.js';
 import { executeWindows, checkCommandExists } from '../../executor/windows.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
 
@@ -45,27 +45,50 @@ export async function nucleiScan(input: NucleiInput): Promise<{
 }> {
   const { target, timeout } = input;
 
-  const targetHost = extractHost(target);
-  if (!isInScope(targetHost)) {
+  // nuclei splits its target flag on commas, so `https://in-scope/?a,http://other`
+  // would scan a host the scope check below never saw.
+  if (/[\s,]/.test(target)) {
     return {
       success: false,
       target,
       results: [],
-      error: `Target ${targetHost} is not in scope. Use vanguard_set_scope to add it.`
+      error: 'Invalid target: give a single URL or host, without commas or spaces'
     };
   }
+
+  const resolved = resolveNucleiTarget(target);
+  if (!resolved) {
+    return {
+      success: false,
+      target,
+      results: [],
+      error: 'Invalid target: expected a hostname, an IP address, a CIDR range or an http(s) URL'
+    };
+  }
+
+  if (!isInScope(resolved.host)) {
+    return {
+      success: false,
+      target,
+      results: [],
+      error: `Target ${resolved.host} is not in scope. Use vanguard_set_scope to add it.`
+    };
+  }
+
+  // nuclei gets the normalized form, so what runs is exactly what was checked.
+  const checkedInput: NucleiInput = { ...input, target: resolved.value };
 
   const nucleiAvailableWindows = await checkCommandExists('nuclei');
 
   if (nucleiAvailableWindows) {
-    return runNucleiWindows(input);
+    return runNucleiWindows(checkedInput);
   }
 
   const config = getConfig();
   if (config.wslEnabled) {
     const nucleiAvailableWSL = await checkWSLCommandExists('nuclei');
     if (nucleiAvailableWSL) {
-      return runNucleiWSL(input);
+      return runNucleiWSL(checkedInput);
     }
   }
 
@@ -139,6 +162,31 @@ async function runNucleiWSL(input: NucleiInput): Promise<{
       duration: Date.now() - startTime
     }
   };
+}
+
+/**
+ * The value to hand nuclei and the host to check against the scope.
+ *
+ * A bare hostname, IP or CIDR range is passed in canonical form. Anything
+ * else must parse as an http(s) URL and is passed as its normalized `href`,
+ * with the scope checked on that URL's own hostname.
+ */
+function resolveNucleiTarget(target: string): { value: string; host: string } | null {
+  const bare = parseTarget(target);
+  if (bare) {
+    const value = formatTarget(bare);
+    return { value, host: value };
+  }
+
+  try {
+    const url = new URL(target);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    // Parsing decodes `%2C` in a host back to a comma; check the value nuclei gets.
+    if (/[\s,]/.test(url.href)) return null;
+    return { value: url.href, host: url.hostname };
+  } catch {
+    return null;
+  }
 }
 
 function buildNucleiArgs(input: NucleiInput): string[] {

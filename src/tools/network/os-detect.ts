@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
 import { executeWindows, checkCommandExists } from '../../executor/windows.js';
+import { toCommandTarget, HOST_IP_OR_CIDR } from '../../utils/target.js';
 
 export const osDetectSchema = z.object({
   target: z.string().describe('Target IP or hostname'),
@@ -25,7 +26,13 @@ export async function osDetect(input: OsDetectInput): Promise<{
 }> {
   const { target, timeout } = input;
 
-  if (!isInScope(target)) {
+  const checked = toCommandTarget(target, HOST_IP_OR_CIDR);
+  if (!checked.ok) {
+    return { success: false, target, osGuesses: [], error: checked.error };
+  }
+  const commandTarget = checked.value;
+
+  if (!isInScope(commandTarget)) {
     return {
       success: false,
       target,
@@ -35,7 +42,7 @@ export async function osDetect(input: OsDetectInput): Promise<{
   }
 
   const config = getConfig();
-  const args = ['-O', '--osscan-guess', target];
+  const args = ['-O', '--osscan-guess', commandTarget];
 
   // Try Windows nmap
   const nmapWindows = await checkCommandExists('nmap');

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
 import { executeWindows, checkCommandExists } from '../../executor/windows.js';
+import { toCommandTarget, HOST_OR_IP } from '../../utils/target.js';
 
 export const tracerouteSchema = z.object({
   target: z.string().describe('Target IP or hostname to trace'),
@@ -26,7 +27,13 @@ export async function traceroute(input: TracerouteInput): Promise<{
 }> {
   const { target, maxHops, timeout } = input;
 
-  if (!isInScope(target)) {
+  const checked = toCommandTarget(target, HOST_OR_IP);
+  if (!checked.ok) {
+    return { success: false, target, hops: [], error: checked.error };
+  }
+  const commandTarget = checked.value;
+
+  if (!isInScope(commandTarget)) {
     return {
       success: false,
       target,
@@ -40,7 +47,7 @@ export async function traceroute(input: TracerouteInput): Promise<{
   // Try Windows tracert first
   const tracertAvailable = await checkCommandExists('tracert');
   if (tracertAvailable) {
-    const result = await executeWindows('tracert', ['-h', String(maxHops), '-w', '1000', target], { timeout });
+    const result = await executeWindows('tracert', ['-h', String(maxHops), '-w', '1000', commandTarget], { timeout });
     if (result.success || result.stdout) {
       return {
         success: true,
@@ -54,7 +61,7 @@ export async function traceroute(input: TracerouteInput): Promise<{
   if (config.wslEnabled) {
     const trAvailable = await checkWSLCommandExists('traceroute');
     if (trAvailable) {
-      const result = await executeWSL('traceroute', ['-m', String(maxHops), '-w', '1', target], { timeout });
+      const result = await executeWSL('traceroute', ['-m', String(maxHops), '-w', '1', commandTarget], { timeout });
       if (result.success || result.stdout) {
         return {
           success: true,

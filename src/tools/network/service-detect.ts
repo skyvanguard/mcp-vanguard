@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
 import { executeWindows, checkCommandExists } from '../../executor/windows.js';
+import { toCommandTarget, HOST_IP_OR_CIDR } from '../../utils/target.js';
 
 export const serviceDetectSchema = z.object({
   target: z.string().describe('Target IP or hostname'),
@@ -30,7 +31,13 @@ export async function serviceDetect(input: ServiceDetectInput): Promise<{
 }> {
   const { target, ports, intensity, timeout } = input;
 
-  if (!isInScope(target)) {
+  const checked = toCommandTarget(target, HOST_IP_OR_CIDR);
+  if (!checked.ok) {
+    return { success: false, target, services: [], error: checked.error };
+  }
+  const commandTarget = checked.value;
+
+  if (!isInScope(commandTarget)) {
     return {
       success: false,
       target,
@@ -40,7 +47,7 @@ export async function serviceDetect(input: ServiceDetectInput): Promise<{
   }
 
   const config = getConfig();
-  const args = ['-sV', `--version-intensity`, String(intensity), '-p', ports, '-oG', '-', target];
+  const args = ['-sV', `--version-intensity`, String(intensity), '-p', ports, '-oG', '-', commandTarget];
 
   // Try Windows nmap
   const nmapWindows = await checkCommandExists('nmap');

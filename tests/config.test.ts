@@ -104,6 +104,19 @@ describe('Scope', () => {
       expect(isInScope('EXAMPLE.com')).toBe(true);
       expect(isInScope('sub.example.com')).toBe(true);
     });
+
+    it('should reject shell strings that end in a scoped domain', () => {
+      setScope(['example.com']);
+      expect(isInScope('x & calc & .example.com')).toBe(false);
+      expect(isInScope('$(id).example.com')).toBe(false);
+    });
+
+    it('should match CIDR scope by containment, not substring', () => {
+      setScope(['10.0.0.0/24']);
+      expect(isInScope('10.0.0.42')).toBe(true);
+      expect(isInScope('x & calc 10.0.0.0/24')).toBe(false);
+      expect(isInScope('10.0.1.1')).toBe(false);
+    });
   });
 });
 
