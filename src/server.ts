@@ -6,8 +6,9 @@ import {
   type CallToolResult
 } from '@modelcontextprotocol/sdk/types.js';
 
-import { PermissionTier } from './config.js';
+import { PermissionTier, getScope } from './config.js';
 import { registry } from './registry.js';
+import type { ToolDefinition } from './types/tool.js';
 import { auditLogger } from './utils/audit.js';
 import {
   toSafeError,
@@ -95,6 +96,11 @@ export async function createServer(): Promise<Server> {
         return failedToolCall(name, validationErrorToSafeError(parsed.error, tool.schema, name), startTime);
       }
 
+      if (needsScopeFirst(tool, parsed.data)) {
+        auditLogger.logSecurityEvent(name, 'scope_required', { permission: tool.permission });
+        return failedToolCall(name, new ToolError('SCOPE_VIOLATION', name, SCOPE_REQUIRED_DETAILS).toSafeError(), startTime);
+      }
+
       const result = await tool.handler(parsed.data);
 
       const duration = Date.now() - startTime;
@@ -112,6 +118,23 @@ export async function createServer(): Promise<Server> {
   });
 
   return server;
+}
+
+const SCOPE_REQUIRED_DETAILS =
+  'no scope is defined. Active tools need one: call vanguard_set_scope with the authorized targets first';
+
+/**
+ * An active tool that names a target may not run while the scope is empty:
+ * an empty scope would otherwise let it reach any host. DANGEROUS tools with
+ * no target (payload generators, local cracking), target-free modes of a
+ * tool, and passive tools are not affected.
+ */
+function needsScopeFirst(tool: ToolDefinition, args: Record<string, unknown>): boolean {
+  if (tool.permission !== PermissionTier.DANGEROUS || getScope().length > 0) {
+    return false;
+  }
+  const requirement = tool.requiresScope;
+  return typeof requirement === 'function' ? requirement(args) : requirement === true;
 }
 
 function failedToolCall(name: string, safeError: SafeError, startTime: number): CallToolResult {

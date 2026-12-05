@@ -29,6 +29,7 @@ export const cryptoTools: ToolDefinition[] = [
     handler: hashCrack,
     executionMode: 'wsl',
     wslCommands: ['john'],
+    requiresScope: false,
     tags: ['hash', 'crack', 'john', 'password', 'wordlist'],
   },
   {
@@ -59,6 +60,7 @@ export const cryptoTools: ToolDefinition[] = [
     schema: jwtAttackSchema,
     handler: jwtAttack,
     executionMode: 'native',
+    requiresScope: false,
     tags: ['jwt', 'attack', 'none-alg', 'brute-force'],
   },
   {
@@ -81,7 +83,8 @@ export const cryptoTools: ToolDefinition[] = [
     handler: passwordGen,
     executionMode: 'hybrid',
     wslCommands: ['cewl'],
-    requiresScope: true,
+    // Only wordlist mode crawls a URL; random mode generates passwords locally.
+    requiresScope: (args) => args.mode === 'wordlist',
     tags: ['password', 'generator', 'wordlist', 'cewl'],
   },
   {

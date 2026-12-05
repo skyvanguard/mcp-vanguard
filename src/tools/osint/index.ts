@@ -36,6 +36,7 @@ export const osintTools: ToolDefinition[] = [
     schema: githubDorksSchema,
     handler: githubDorks,
     executionMode: 'native',
+    requiresScope: false,
     tags: ['github', 'dorks', 'secrets']
   },
   {

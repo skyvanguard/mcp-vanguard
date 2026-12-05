@@ -38,6 +38,7 @@ export const containerTools: ToolDefinition[] = [
     handler: containerEscape,
     executionMode: 'wsl',
     wslCommands: ['bash'],
+    requiresScope: false,
     tags: ['container', 'escape', 'breakout', 'docker'],
   },
   {

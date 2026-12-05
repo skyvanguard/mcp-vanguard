@@ -3,6 +3,13 @@ import { PermissionTier } from '../config.js';
 
 export type ExecutionMode = 'native' | 'api' | 'wsl' | 'hybrid';
 
+/**
+ * Whether a call needs a defined scope: always, never, or depending on the
+ * call's validated arguments, for a tool that only names a target in some
+ * modes.
+ */
+export type ScopeRequirement = boolean | ((args: Record<string, unknown>) => boolean);
+
 export interface ToolDefinition {
   name: string;
   description: string;
@@ -14,6 +21,6 @@ export interface ToolDefinition {
   executionMode: ExecutionMode;
   wslCommands?: string[];
   windowsCommands?: string[];
-  requiresScope?: boolean;
+  requiresScope?: ScopeRequirement;
   tags?: string[];
 }
