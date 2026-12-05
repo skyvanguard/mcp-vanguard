@@ -4,15 +4,15 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.x.x   | :white_check_mark: |
+| 2.x.x   | :white_check_mark: |
+| < 2.0   | :x:                |
 
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability in mcp-vanguard, please report it responsibly:
 
 1. **Do NOT** open a public GitHub issue
-2. Use GitHub's [private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing/privately-reporting-a-security-vulnerability)
-3. Or email the maintainer directly
+2. Report it privately through GitHub's private vulnerability reporting: [open a new security advisory](https://github.com/skyvanguard/mcp-vanguard/security/advisories/new) ([how it works](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing/privately-reporting-a-security-vulnerability))
 
 ### What to Include
 
