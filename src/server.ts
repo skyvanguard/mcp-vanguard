@@ -2,13 +2,20 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   CallToolRequestSchema,
-  ListToolsRequestSchema
+  ListToolsRequestSchema,
+  type CallToolResult
 } from '@modelcontextprotocol/sdk/types.js';
 
 import { PermissionTier } from './config.js';
 import { registry } from './registry.js';
 import { auditLogger } from './utils/audit.js';
-import { toSafeError, formatSafeError, ToolError } from './utils/safe-error.js';
+import {
+  toSafeError,
+  formatSafeError,
+  validationErrorToSafeError,
+  ToolError,
+  type SafeError
+} from './utils/safe-error.js';
 
 import { reconTools } from './tools/recon/index.js';
 import { webTools } from './tools/web/index.js';
@@ -81,8 +88,14 @@ export async function createServer(): Promise<Server> {
     }
 
     try {
-      const parsed = tool.schema.parse(args);
-      const result = await tool.handler(parsed);
+      // Only the input check reports INVALID_INPUT: a schema error thrown
+      // later by the handler is internal, and toSafeError reports it as such.
+      const parsed = tool.schema.safeParse(args);
+      if (!parsed.success) {
+        return failedToolCall(name, validationErrorToSafeError(parsed.error, tool.schema, name), startTime);
+      }
+
+      const result = await tool.handler(parsed.data);
 
       const duration = Date.now() - startTime;
       auditLogger.logToolCall(name, undefined, 'success', undefined, undefined, duration);
@@ -94,29 +107,30 @@ export async function createServer(): Promise<Server> {
         }]
       };
     } catch (error) {
-      const duration = Date.now() - startTime;
-      const safeError = toSafeError(error, name);
-
-      auditLogger.logToolCall(
-        name,
-        undefined,
-        'failure',
-        undefined,
-        safeError.message,
-        duration
-      );
-
-      return {
-        content: [{
-          type: 'text',
-          text: formatSafeError(safeError)
-        }],
-        isError: true
-      };
+      return failedToolCall(name, toSafeError(error, name), startTime);
     }
   });
 
   return server;
+}
+
+function failedToolCall(name: string, safeError: SafeError, startTime: number): CallToolResult {
+  auditLogger.logToolCall(
+    name,
+    undefined,
+    'failure',
+    undefined,
+    safeError.message,
+    Date.now() - startTime
+  );
+
+  return {
+    content: [{
+      type: 'text',
+      text: formatSafeError(safeError)
+    }],
+    isError: true
+  };
 }
 
 export async function runServer(): Promise<void> {

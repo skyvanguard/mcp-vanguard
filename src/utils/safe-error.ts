@@ -2,6 +2,7 @@
  * Safe error handling to prevent information leakage
  */
 
+import { z } from 'zod';
 import { maskSensitive, sanitizeOutput } from './sanitizer.js';
 
 export interface SafeError {
@@ -48,7 +49,20 @@ export function createSafeError(code: ErrorCode, tool?: string, details?: string
   };
 }
 
+/** Most validation issues listed in one error, so a huge bad input stays a short message. */
+const MAX_VALIDATION_ISSUES = 5;
+
+/** Stands in for a path segment the caller chose, such as a record key. */
+const REDACTED_KEY = '[key]';
+
 export function toSafeError(error: unknown, tool?: string): SafeError {
+  // A tool's own input is checked before the handler runs (see
+  // validationErrorToSafeError). A schema error from inside the handler is
+  // internal, and its message lists paths that may hold the caller's keys.
+  if (error instanceof z.ZodError) {
+    return createSafeError('INTERNAL_ERROR', tool);
+  }
+
   if (error instanceof Error) {
     const code = mapErrorToCode(error);
     const safeMessage = sanitizeErrorMessage(error.message);
@@ -61,6 +75,75 @@ export function toSafeError(error: unknown, tool?: string): SafeError {
   }
 
   return createSafeError('INTERNAL_ERROR', tool);
+}
+
+/**
+ * Turns the rejection of a tool's input by its schema into INVALID_INPUT,
+ * naming each failing field, so a bad `timeout` is not reported as a TIMEOUT.
+ *
+ * Nothing the caller chose is echoed: field names come from the schema, keys
+ * the caller picked (record keys, anything the schema does not name) become
+ * `[key]`, and unrecognized keys are only counted. Each issue is still
+ * sanitized and capped.
+ */
+export function validationErrorToSafeError(
+  error: z.ZodError,
+  schema: z.ZodType,
+  tool?: string
+): SafeError {
+  const shown = error.issues.slice(0, MAX_VALIDATION_ISSUES).map(issue =>
+    sanitizeErrorMessage(`${describeIssuePath(issue.path, schema)}: ${describeIssueMessage(issue)}`)
+  );
+  const hiddenCount = error.issues.length - shown.length;
+  const hiddenSuffix = hiddenCount > 0 ? `; and ${hiddenCount} more` : '';
+
+  return {
+    code: 'INVALID_INPUT',
+    message: `${ERROR_MESSAGES.INVALID_INPUT}: ${shown.join('; ')}${hiddenSuffix}`,
+    tool
+  };
+}
+
+function describeIssueMessage(issue: z.core.$ZodIssue): string {
+  return issue.code === 'unrecognized_keys' ? `Unrecognized keys: ${issue.keys.length}` : issue.message;
+}
+
+/** Walks the schema along the path: only segments the schema itself names are shown. */
+function describeIssuePath(path: readonly PropertyKey[], schema: z.ZodType): string {
+  const segments: string[] = [];
+  let current: z.core.$ZodType | undefined = schema;
+
+  for (const segment of path) {
+    current = unwrapSchema(current);
+    if (current instanceof z.ZodObject && typeof segment === 'string' && Object.hasOwn(current.shape, segment)) {
+      segments.push(segment);
+      current = current.shape[segment];
+    } else if (current instanceof z.ZodArray && typeof segment === 'number') {
+      segments.push(String(segment));
+      current = current.element;
+    } else if (current instanceof z.ZodRecord) {
+      segments.push(REDACTED_KEY);
+      current = current.valueType;
+    } else {
+      segments.push(typeof segment === 'number' ? String(segment) : REDACTED_KEY);
+      current = undefined;
+    }
+  }
+
+  return segments.join('.') || '(input)';
+}
+
+function unwrapSchema(schema: z.core.$ZodType | undefined): z.core.$ZodType | undefined {
+  let current = schema;
+  while (
+    current instanceof z.ZodOptional ||
+    current instanceof z.ZodNullable ||
+    current instanceof z.ZodDefault ||
+    current instanceof z.ZodPrefault
+  ) {
+    current = current.unwrap();
+  }
+  return current;
 }
 
 function mapErrorToCode(error: Error): ErrorCode {
