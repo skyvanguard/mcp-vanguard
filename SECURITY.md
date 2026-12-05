@@ -39,11 +39,12 @@ mcp-vanguard is designed for **authorized security testing only**. Users are res
 
 ### Built-in Protections
 
-- **Scope Management**: Tools check targets against defined scope
-- **Permission Tiers**: Dangerous tools require explicit confirmation
+- **Scope Management**: Tools check targets against the defined scope; active (DANGEROUS) tools that take a target refuse to run until a scope is set
+- **Permission Tiers**: Unknown tools are blocked; DANGEROUS tools need a scope, SAFE (passive) tools do not
 - **Rate Limiting**: Built-in controls to prevent abuse
+- **No Shell**: Programs start directly (`shell: false` on Windows, `wsl --exec` in WSL), so each argument reaches the program as one literal value and is never read by cmd.exe or bash
 - **Command Allowlists**: Only permitted commands can execute via executors
-- **Input Sanitization**: Shell metacharacters and path traversal attempts are blocked
+- **Target Validation**: Scan targets must be a hostname, an IP address or a CIDR range; anything else is refused before a command line is built
 - **Audit Logging**: All tool calls and security events are logged
 - **Safe Error Handling**: Sensitive data is masked in error messages
 
@@ -53,20 +54,20 @@ mcp-vanguard is designed for **authorized security testing only**. Users are res
 ┌─────────────────────────────────────────────────────────────────┐
 │                        MCP Server                                │
 ├─────────────────────────────────────────────────────────────────┤
-│  Input Validation     │  Permission Check   │  Scope Validation │
-│  (sanitizer.ts)       │  (config.ts)        │  (config.ts)      │
+│  Target Validation    │  Permission Check   │  Scope Validation │
+│  (target.ts)          │  (server.ts)        │  (scope-match.ts) │
 ├─────────────────────────────────────────────────────────────────┤
 │                     Audit Logging (audit.ts)                     │
 ├─────────────────────────────────────────────────────────────────┤
-│  Command Allowlist    │  Arg Escaping       │  Safe Error       │
-│  (executor/*.ts)      │  (sanitizer.ts)     │  (safe-error.ts)  │
+│  Command Allowlist    │  No Shell (argv)    │  Safe Error       │
+│  (executor/*.ts)      │  (executor/*.ts)    │  (safe-error.ts)  │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
 ### Command Allowlists
 
 **Windows Executor** (`executeWindows`):
-- nmap, ffuf, nuclei, where, ping, tracert, nslookup, ipconfig, netstat, curl, powershell
+- nmap, ffuf, nuclei, where, ping, tracert, nslookup, ipconfig, netstat, curl
 
 **WSL Executor** (`executeWSL`):
 - nmap, ffuf, nuclei, whois, dig, host, curl, wget, ping, traceroute, which, echo
@@ -75,7 +76,7 @@ Any command not in the allowlist will be blocked and logged as a security event.
 
 ### Safe Usage Guidelines
 
-1. Always set scope before testing:
+1. Always set scope before testing (active tools refuse to run without one):
    ```
    vanguard_set_scope with targets: ["authorized-target.com"]
    ```

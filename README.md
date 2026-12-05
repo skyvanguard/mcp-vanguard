@@ -224,15 +224,17 @@ Add to your Claude MCP configuration:
 | Tier | Description | Example |
 |------|-------------|---------|
 | **SAFE** | Passive operations, no direct target interaction | DNS lookups, hash identification, report generation |
-| **DANGEROUS** | Active scanning, requires target authorization | Port scans, injection testing, fuzzing |
+| **DANGEROUS** | Active scanning; tools that take a target refuse to run until a scope is set | Port scans, injection testing, fuzzing |
 | **BLOCKED** | Unregistered/unknown tools (rejected automatically) | — |
 
 ## Usage Examples
 
 ### 1. Set Scope
 
+Required before any active (DANGEROUS) tool that takes a target. A domain covers its subdomains; IP and CIDR entries are matched by address. Entries that are none of these (for example a full URL) are ignored and listed in the reply.
+
 ```
-vanguard_set_scope with targets: ["example.com", "*.example.com"]
+vanguard_set_scope with targets: ["example.com", "*.example.com", "10.0.0.0/24"]
 ```
 
 ### 2. Passive Reconnaissance
@@ -301,15 +303,15 @@ npm run format     # Format code
 
 ## Security Features
 
-### Input Sanitization
-- Shell metacharacter filtering
+### Input Validation
+- Scan targets must be a hostname, an IP address or a CIDR range; anything else is refused before a command line is built
 - Path traversal prevention
 - URL validation (no credentials, no private IPs)
 - Domain/IP format validation
 
 ### Command Execution Safety
+- **No Shell**: Programs start directly (`shell: false` on Windows, `wsl --exec` in WSL), so each argument reaches the program as one literal value
 - **Command Allowlist**: Only permitted commands can execute via WSL or Windows
-- **Argument Escaping**: All arguments are properly escaped for shell execution
 - **Timeout Protection**: Configurable timeouts per command
 
 ### Audit Logging
@@ -335,8 +337,9 @@ mcp-vanguard/
 │   ├── types/
 │   │   └── tool.ts           # ToolDefinition interface
 │   ├── executor/
-│   │   ├── windows.ts        # Windows executor (with allowlist)
-│   │   └── wsl.ts            # WSL bridge (with allowlist)
+│   │   ├── allowlist.ts      # Bare-name command allowlist check
+│   │   ├── windows.ts        # Windows executor (no shell, allowlist)
+│   │   └── wsl.ts            # WSL bridge (wsl --exec, allowlist)
 │   ├── tools/
 │   │   ├── recon/            # 4 reconnaissance tools
 │   │   ├── web/              # 10 web security tools
@@ -352,6 +355,8 @@ mcp-vanguard/
 │       ├── cache.ts          # Response caching
 │       ├── rate-limiter.ts   # Rate limiting
 │       ├── sanitizer.ts      # Input sanitization
+│       ├── target.ts         # Hostname / IP / CIDR target parsing
+│       ├── scope-match.ts    # Scope rule matching
 │       ├── audit.ts          # Audit logging
 │       ├── safe-error.ts     # Safe error handling
 │       └── zod-to-json.ts    # Zod schema → JSON Schema
