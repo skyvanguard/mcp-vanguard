@@ -1,24 +1,28 @@
 import { spawn } from 'child_process';
 import { getConfig } from '../config.js';
 import { ExecutionResult } from './windows.js';
-import { escapeShellArg } from '../utils/sanitizer.js';
 import { auditLogger } from '../utils/audit.js';
+import { isAllowedCommand } from './allowlist.js';
 
-const WSL_COMMAND_ALLOWLIST = new Set([
+// Fixed at build time, with no shells or interpreters (bash, sh, python):
+// they would run whatever their arguments say, which defeats the allowlist.
+const WSL_COMMAND_ALLOWLIST: ReadonlySet<string> = new Set([
   'nmap', 'ffuf', 'nuclei', 'whois', 'dig', 'host',
   'curl', 'wget', 'ping', 'traceroute', 'which', 'echo'
 ]);
-
-export function addToWSLAllowlist(commands: string[]): void {
-  for (const cmd of commands) {
-    WSL_COMMAND_ALLOWLIST.add(cmd.toLowerCase());
-  }
-}
 
 export function getWSLAllowlist(): string[] {
   return [...WSL_COMMAND_ALLOWLIST];
 }
 
+/**
+ * Run an allowlisted program inside a WSL distro.
+ *
+ * `wsl --exec` starts the program without a Linux shell, so each argument
+ * arrives as one literal argv entry: `$(...)`, backticks, `;` and the like
+ * in a target are never interpreted. Do not go back to `-- bash -c`: that
+ * needs POSIX quoting and runs the command line through a shell twice.
+ */
 export async function executeWSL(
   command: string,
   args: string[] = [],
@@ -27,7 +31,6 @@ export async function executeWSL(
     cwd?: string;
     env?: Record<string, string>;
     distro?: string;
-    skipValidation?: boolean;
   } = {}
 ): Promise<ExecutionResult> {
   const config = getConfig();
@@ -35,24 +38,18 @@ export async function executeWSL(
   const distro = options.distro ?? config.wslDistro;
   const startTime = Date.now();
 
-  if (!options.skipValidation) {
-    const baseCommand = command.split('/').pop()?.toLowerCase() || command;
-    if (!WSL_COMMAND_ALLOWLIST.has(baseCommand)) {
-      auditLogger.logSecurityEvent('wsl_executor', 'blocked_command', { command: baseCommand });
-      return {
-        success: false,
-        stdout: '',
-        stderr: `Command not allowed in WSL: ${baseCommand}`,
-        exitCode: -1,
-        timedOut: false
-      };
-    }
+  if (!isAllowedCommand(command, WSL_COMMAND_ALLOWLIST)) {
+    auditLogger.logSecurityEvent('wsl_executor', 'blocked_command', { command });
+    return {
+      success: false,
+      stdout: '',
+      stderr: `Command not allowed in WSL: ${command}`,
+      exitCode: -1,
+      timedOut: false
+    };
   }
 
-  const safeArgs = args.map(arg => escapeShellArg(arg));
-  const fullCommand = `${command} ${safeArgs.join(' ')}`;
-
-  const wslArgs = ['-d', distro, '--', 'bash', '-c', fullCommand];
+  const wslArgs = ['-d', distro, '--exec', command, ...args];
 
   return new Promise((resolve) => {
     let stdout = '';
@@ -81,7 +78,7 @@ export async function executeWSL(
     proc.on('close', (code) => {
       clearTimeout(timeoutId);
       const duration = Date.now() - startTime;
-      auditLogger.logCommandExecution(`wsl:${command}`, safeArgs, code, duration);
+      auditLogger.logCommandExecution(`wsl:${command}`, args, code, duration);
       resolve({
         success: code === 0 && !timedOut,
         stdout: stdout.trim(),
@@ -122,7 +119,7 @@ export async function checkWSLAvailable(): Promise<boolean> {
 
 export async function checkWSLDistroAvailable(distro: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const proc = spawn('wsl', ['-d', distro, '--', 'echo', 'ok'], {
+    const proc = spawn('wsl', ['-d', distro, '--exec', 'echo', 'ok'], {
       windowsHide: true
     });
 

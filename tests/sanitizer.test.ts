@@ -4,7 +4,6 @@ import {
   sanitizeDomain,
   sanitizeUrl,
   sanitizePath,
-  escapeShellArg,
   isValidDomain,
   isValidIP,
   isPrivateIP,
@@ -75,28 +74,6 @@ describe('sanitizePath', () => {
 
   it('should normalize path separators', () => {
     expect(sanitizePath('path\\to\\file')).toBe('path/to/file');
-  });
-});
-
-describe('escapeShellArg', () => {
-  it('should quote arguments with special characters', () => {
-    const escaped = escapeShellArg('hello world');
-    expect(escaped).toContain('hello world');
-  });
-
-  it('should handle empty input', () => {
-    expect(escapeShellArg('')).toBe("''");
-  });
-
-  it('should escape arguments appropriately for platform', () => {
-    // On Windows, all arguments get quoted
-    // On Unix, safe arguments pass through
-    const escaped = escapeShellArg('simple');
-    if (process.platform === 'win32') {
-      expect(escaped).toBe('"simple"');
-    } else {
-      expect(escaped).toBe('simple');
-    }
   });
 });
 

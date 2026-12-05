@@ -79,24 +79,6 @@ export function sanitizeCommand(command: string): string {
   return command;
 }
 
-export function escapeShellArg(arg: string): string {
-  if (!arg) return "''";
-
-  if (process.platform === 'win32') {
-    return `"${arg.replace(/"/g, '""').replace(/%/g, '%%')}"`;
-  }
-
-  if (!/[^a-zA-Z0-9_\-.,/:@]/.test(arg)) {
-    return arg;
-  }
-
-  return `'${arg.replace(/'/g, "'\\''")}'`;
-}
-
-export function escapeShellArgs(args: string[]): string[] {
-  return args.map(escapeShellArg);
-}
-
 export function sanitizeForRegex(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
