@@ -14,7 +14,7 @@ export const ffufSchema = z.object({
   matchCodes: z.string().optional().describe('HTTP status codes to match'),
   threads: z.number().default(40).describe('Number of concurrent threads'),
   timeout: z.number().default(300000).describe('Timeout in milliseconds'),
-  headers: z.record(z.string()).optional().describe('Custom headers'),
+  headers: z.record(z.string(), z.string()).optional().describe('Custom headers'),
   data: z.string().optional().describe('POST data (use FUZZ keyword)')
 });
 

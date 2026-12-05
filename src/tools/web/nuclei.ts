@@ -13,7 +13,7 @@ export const nucleiSchema = z.object({
   excludeTags: z.array(z.string()).optional().describe('Tags to exclude'),
   rateLimit: z.number().default(150).describe('Requests per second limit'),
   timeout: z.number().default(600000).describe('Timeout in milliseconds'),
-  headers: z.record(z.string()).optional().describe('Custom headers')
+  headers: z.record(z.string(), z.string()).optional().describe('Custom headers')
 });
 
 export type NucleiInput = z.infer<typeof nucleiSchema>;

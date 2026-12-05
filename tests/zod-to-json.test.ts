@@ -71,7 +71,7 @@ describe('zodToJsonSchema', () => {
 
   it('should handle record type', () => {
     const schema = z.object({
-      headers: z.record(z.string()).optional()
+      headers: z.record(z.string(), z.string()).optional()
     });
     const result = zodToJsonSchema(schema);
     const headers = (result.properties as Record<string, Record<string, unknown>>).headers;
@@ -104,5 +104,69 @@ describe('zodToJsonSchema', () => {
     const recordTypes = (result.properties as Record<string, Record<string, unknown>>).recordTypes;
     expect(recordTypes.type).toBe('array');
     expect((recordTypes.items as Record<string, unknown>).enum).toEqual(['A', 'AAAA', 'MX']);
+  });
+
+  it('should not expose the $schema key', () => {
+    const result = zodToJsonSchema(z.object({ name: z.string() }));
+    expect(result).not.toHaveProperty('$schema');
+  });
+
+  it('should describe arrays of numbers with number items', () => {
+    const schema = z.object({
+      ports: z.array(z.number()).default([80, 443])
+    });
+    const ports = (zodToJsonSchema(schema).properties as Record<string, Record<string, unknown>>).ports;
+    expect(ports.items).toEqual({ type: 'number' });
+    expect(ports.default).toEqual([80, 443]);
+  });
+
+  it('should describe arrays of objects with their fields', () => {
+    const schema = z.object({
+      findings: z.array(z.object({ title: z.string(), score: z.number().optional() }))
+    });
+    const findings = (zodToJsonSchema(schema).properties as Record<string, Record<string, unknown>>).findings;
+    const items = findings.items as Record<string, unknown>;
+    expect(items.type).toBe('object');
+    expect(Object.keys(items.properties as object)).toEqual(['title', 'score']);
+    expect(items.required).toEqual(['title']);
+  });
+
+  it('should keep enum values and description on optional enums', () => {
+    const schema = z.object({
+      format: z.enum(['hex', 'base64']).optional().describe('Encoding')
+    });
+    const result = zodToJsonSchema(schema);
+    const format = (result.properties as Record<string, Record<string, unknown>>).format;
+    expect(format.enum).toEqual(['hex', 'base64']);
+    expect(format.description).toBe('Encoding');
+    expect(result.required).toBeUndefined();
+  });
+
+  it('should describe nested objects with a prefault as optional objects with inner defaults', () => {
+    const schema = z.object({
+      context: z.object({ isPublic: z.boolean().default(true) }).prefault({})
+    });
+    const result = zodToJsonSchema(schema);
+    const context = (result.properties as Record<string, Record<string, unknown>>).context;
+    const isPublic = (context.properties as Record<string, Record<string, unknown>>).isPublic;
+    expect(context.type).toBe('object');
+    expect(context.default).toEqual({});
+    expect(isPublic).toEqual({ type: 'boolean', default: true });
+    expect(result.required).toBeUndefined();
+  });
+});
+
+describe('zodToJsonSchema on every registered tool', () => {
+  it('should publish an object inputSchema for all tools', async () => {
+    await import('../src/server.js');
+    const { registry } = await import('../src/registry.js');
+    const tools = registry.toMCPTools();
+
+    expect(tools.length).toBeGreaterThan(0);
+    for (const tool of tools) {
+      expect(tool.inputSchema.type, tool.name).toBe('object');
+      expect(tool.inputSchema, tool.name).not.toHaveProperty('$schema');
+      expect(typeof tool.inputSchema.properties, tool.name).toBe('object');
+    }
   });
 });

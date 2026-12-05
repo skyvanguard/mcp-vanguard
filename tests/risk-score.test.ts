@@ -1,5 +1,27 @@
 import { describe, it, expect } from 'vitest';
-import { riskScore } from '../src/tools/analysis/risk-score.js';
+import { riskScore, riskScoreSchema } from '../src/tools/analysis/risk-score.js';
+
+describe('riskScoreSchema', () => {
+  it('should fill every context default when context is omitted', () => {
+    const parsed = riskScoreSchema.parse({ findings: [] });
+    expect(parsed.context).toEqual({
+      isPublic: true,
+      hasAuth: true,
+      hasSensitiveData: false,
+      isProduction: true,
+    });
+  });
+
+  it('should fill the missing context fields when context is partial', () => {
+    const parsed = riskScoreSchema.parse({ findings: [], context: { isPublic: false } });
+    expect(parsed.context).toEqual({
+      isPublic: false,
+      hasAuth: true,
+      hasSensitiveData: false,
+      isProduction: true,
+    });
+  });
+});
 
 describe('riskScore', () => {
   it('should score critical findings highest', async () => {

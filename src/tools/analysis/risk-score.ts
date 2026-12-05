@@ -12,7 +12,7 @@ export const riskScoreSchema = z.object({
     hasAuth: z.boolean().default(true).describe('Does the target require authentication?'),
     hasSensitiveData: z.boolean().default(false).describe('Does the target handle sensitive data?'),
     isProduction: z.boolean().default(true).describe('Is this a production environment?'),
-  }).default({}),
+  }).prefault({}),
 });
 
 export type RiskScoreInput = z.infer<typeof riskScoreSchema>;
