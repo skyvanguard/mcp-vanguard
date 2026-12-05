@@ -47,7 +47,7 @@ export async function createServer(): Promise<Server> {
   const server = new Server(
     {
       name: 'mcp-vanguard',
-      version: '2.7.0'
+      version: '2.8.0'
     },
     {
       capabilities: {
