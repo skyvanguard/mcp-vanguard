@@ -1,8 +1,9 @@
-import { spawn } from 'child_process';
 import { getConfig } from '../config.js';
-import { ExecutionResult } from './windows.js';
 import { auditLogger } from '../utils/audit.js';
 import { isAllowedCommand } from './allowlist.js';
+import { resolveWindowsCommand } from './command-path.js';
+import { type ExecutionResult, type ProcessOptions, notStarted, runProcess } from './process.js';
+import { NO_WORK_DIRECTORY, withWorkDirectory } from './work-dir.js';
 
 // Fixed at build time, with no shells or interpreters (bash, sh, python):
 // they would run whatever their arguments say, which defeats the allowlist.
@@ -22,13 +23,17 @@ export function getWSLAllowlist(): string[] {
  * arrives as one literal argv entry: `$(...)`, backticks, `;` and the like
  * in a target are never interpreted. Do not go back to `-- bash -c`: that
  * needs POSIX quoting and runs the command line through a shell twice.
+ *
+ * The program is started through `env -C <work dir> --` (coreutils, not a
+ * shell), which enters the run's empty directory or exits with 125 without
+ * running it. wsl.exe's own `--cd` and working-directory translation do not
+ * fail: they fall back to `/` or the Linux home directory.
  */
 export async function executeWSL(
   command: string,
   args: string[] = [],
   options: {
     timeout?: number;
-    cwd?: string;
     env?: Record<string, string>;
     distro?: string;
   } = {}
@@ -49,93 +54,44 @@ export async function executeWSL(
     };
   }
 
-  const wslArgs = ['-d', distro, '--exec', command, ...args];
+  return runWsl(
+    linuxWorkDir => ['-d', distro, '--exec', 'env', '-C', linuxWorkDir, '--', command, ...args],
+    { env: options.env, timeout, auditName: `wsl:${command}`, auditArgs: args, startTime }
+  );
+}
 
-  return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
+/**
+ * Start wsl.exe by its absolute path from PATH (see `resolveWindowsCommand`)
+ * in a new empty directory (see `withWorkDirectory`), with the arguments
+ * `buildArgs` makes from that directory's Linux path.
+ */
+async function runWsl(
+  buildArgs: (linuxWorkDir: string) => string[],
+  options: Omit<ProcessOptions, 'cwd'>
+): Promise<ExecutionResult> {
+  const wsl = await resolveWindowsCommand('wsl');
+  if (!wsl) {
+    return notStarted('WSL not found: wsl.exe is not on PATH', options);
+  }
 
-    const proc = spawn('wsl', wslArgs, {
-      cwd: options.cwd,
-      env: { ...process.env, ...options.env },
-      windowsHide: true
-    });
-
-    const timeoutId = setTimeout(() => {
-      timedOut = true;
-      proc.kill('SIGTERM');
-    }, timeout);
-
-    proc.stdout.on('data', (data) => {
-      stdout += data.toString();
-    });
-
-    proc.stderr.on('data', (data) => {
-      stderr += data.toString();
-    });
-
-    proc.on('close', (code) => {
-      clearTimeout(timeoutId);
-      const duration = Date.now() - startTime;
-      auditLogger.logCommandExecution(`wsl:${command}`, args, code, duration);
-      resolve({
-        success: code === 0 && !timedOut,
-        stdout: stdout.trim(),
-        stderr: stderr.trim(),
-        exitCode: code,
-        timedOut
-      });
-    });
-
-    proc.on('error', (err) => {
-      clearTimeout(timeoutId);
-      resolve({
-        success: false,
-        stdout: '',
-        stderr: err.message,
-        exitCode: null,
-        timedOut: false
-      });
-    });
-  });
+  const run = await withWorkDirectory(cwd =>
+    runProcess(wsl, buildArgs(convertWindowsPathToWSL(cwd)), { ...options, cwd }));
+  return run.ok ? run.value : notStarted(NO_WORK_DIRECTORY, options);
 }
 
 export async function checkWSLAvailable(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const proc = spawn('wsl', ['--list', '--quiet'], {
-      windowsHide: true
-    });
-
-    proc.on('close', (code) => {
-      resolve(code === 0);
-    });
-
-    proc.on('error', () => {
-      resolve(false);
-    });
+  const result = await runWsl(() => ['--list', '--quiet'], {
+    timeout: getConfig().timeout,
+    auditName: 'wsl:--list',
+    auditArgs: ['--quiet'],
+    startTime: Date.now()
   });
+  return result.success;
 }
 
 export async function checkWSLDistroAvailable(distro: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const proc = spawn('wsl', ['-d', distro, '--exec', 'echo', 'ok'], {
-      windowsHide: true
-    });
-
-    let output = '';
-    proc.stdout.on('data', (data) => {
-      output += data.toString();
-    });
-
-    proc.on('close', (code) => {
-      resolve(code === 0 && output.includes('ok'));
-    });
-
-    proc.on('error', () => {
-      resolve(false);
-    });
-  });
+  const result = await executeWSL('echo', ['ok'], { distro });
+  return result.success && result.stdout.includes('ok');
 }
 
 export async function checkWSLCommandExists(

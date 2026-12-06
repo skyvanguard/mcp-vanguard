@@ -1,20 +1,16 @@
-import { spawn } from 'child_process';
 import { getConfig } from '../config.js';
 import { auditLogger } from '../utils/audit.js';
 import { isAllowedCommand } from './allowlist.js';
+import { resolveWindowsCommand } from './command-path.js';
+import { type ExecutionResult, notStarted, runProcess } from './process.js';
+import { NO_WORK_DIRECTORY, withWorkDirectory } from './work-dir.js';
 
-export interface ExecutionResult {
-  success: boolean;
-  stdout: string;
-  stderr: string;
-  exitCode: number | null;
-  timedOut: boolean;
-}
+export type { ExecutionResult } from './process.js';
 
 // Fixed at build time, with no shells or interpreters (cmd, powershell):
 // they would run whatever their arguments say, which defeats the allowlist.
 const COMMAND_ALLOWLIST: ReadonlySet<string> = new Set([
-  'nmap', 'ffuf', 'nuclei', 'where', 'ping', 'tracert',
+  'nmap', 'ffuf', 'nuclei', 'ping', 'tracert',
   'nslookup', 'ipconfig', 'netstat', 'curl'
 ]);
 
@@ -27,14 +23,15 @@ export function getAllowlist(): string[] {
  *
  * The program is started directly, without a shell: each argument reaches it
  * as one literal argv entry, so `&`, `|`, `%VAR%` and the like in a target
- * are never interpreted.
+ * are never interpreted. It is started by its absolute path from PATH, never
+ * from the working directory (see `resolveWindowsCommand`), and runs in a new
+ * empty directory (see `withWorkDirectory`).
  */
 export async function executeWindows(
   command: string,
   args: string[] = [],
   options: {
     timeout?: number;
-    cwd?: string;
     env?: Record<string, string>;
   } = {}
 ): Promise<ExecutionResult> {
@@ -53,60 +50,29 @@ export async function executeWindows(
     };
   }
 
-  return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
+  const audit = { auditName: command, auditArgs: args, startTime };
+  const executable = await resolveWindowsCommand(command);
+  if (!executable) {
+    return notStarted(`Command not found on PATH: ${command}`, audit);
+  }
 
-    const proc = spawn(command, args, {
-      cwd: options.cwd,
-      env: { ...process.env, ...options.env },
-      shell: false,
-      windowsHide: true
-    });
-
-    const timeoutId = setTimeout(() => {
-      timedOut = true;
-      proc.kill('SIGTERM');
-    }, timeout);
-
-    proc.stdout.on('data', (data) => {
-      stdout += data.toString();
-    });
-
-    proc.stderr.on('data', (data) => {
-      stderr += data.toString();
-    });
-
-    proc.on('close', (code) => {
-      clearTimeout(timeoutId);
-      const duration = Date.now() - startTime;
-      auditLogger.logCommandExecution(command, args, code, duration);
-      resolve({
-        success: code === 0 && !timedOut,
-        stdout: stdout.trim(),
-        stderr: stderr.trim(),
-        exitCode: code,
-        timedOut
-      });
-    });
-
-    proc.on('error', (err) => {
-      clearTimeout(timeoutId);
-      resolve({
-        success: false,
-        stdout: '',
-        stderr: err.message,
-        exitCode: null,
-        timedOut: false
-      });
-    });
-  });
+  const run = await withWorkDirectory(cwd => runProcess(executable, args, {
+    ...audit,
+    cwd,
+    env: options.env,
+    timeout
+  }));
+  return run.ok ? run.value : notStarted(NO_WORK_DIRECTORY, audit);
 }
 
+/**
+ * Whether `executeWindows` can start `command`: it is allowlisted and an
+ * .exe or .com of that name is in a PATH directory. A .bat or .cmd shim does
+ * not count, so tools fall back to WSL instead of failing to start it.
+ */
 export async function checkCommandExists(command: string): Promise<boolean> {
-  const result = await executeWindows('where', [command]);
-  return result.success;
+  return isAllowedCommand(command, COMMAND_ALLOWLIST)
+    && (await resolveWindowsCommand(command)) !== undefined;
 }
 
 export async function executeWithRetry(
@@ -114,7 +80,6 @@ export async function executeWithRetry(
   args: string[] = [],
   options: {
     timeout?: number;
-    cwd?: string;
     env?: Record<string, string>;
     maxRetries?: number;
     retryDelayMs?: number;

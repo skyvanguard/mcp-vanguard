@@ -1,6 +1,11 @@
 /** A bare program name: no path, no extension, nothing a shell would read. */
 const BARE_COMMAND_NAME = /^[a-z0-9_-]+$/;
 
+/** Whether `command` is a bare program name, with no path or extension. */
+export function isBareCommandName(command: string): boolean {
+  return BARE_COMMAND_NAME.test(command);
+}
+
 /**
  * Whether `command` is a bare program name on `allowlist`.
  *
@@ -8,5 +13,5 @@ const BARE_COMMAND_NAME = /^[a-z0-9_-]+$/;
  * or `/tmp/nmap` cannot pass as `nmap`.
  */
 export function isAllowedCommand(command: string, allowlist: ReadonlySet<string>): boolean {
-  return BARE_COMMAND_NAME.test(command) && allowlist.has(command);
+  return isBareCommandName(command) && allowlist.has(command);
 }

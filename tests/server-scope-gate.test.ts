@@ -9,6 +9,16 @@ vi.mock('child_process', async (importOriginal) => ({
   spawn: spawnMock
 }));
 
+// Every program is "on PATH", so the outcome does not depend on this machine.
+vi.mock('../src/executor/command-path.js', async () => {
+  const { fakeExecutablePath } = await import('./helpers/fake-path.js');
+  return { resolveWindowsCommand: async (command: string) => fakeExecutablePath(command) };
+});
+vi.mock('../src/executor/work-dir.js', async (importOriginal) => {
+  const { fakeWithWorkDirectory } = await import('./helpers/fake-path.js');
+  return { ...(await importOriginal<typeof import('../src/executor/work-dir.js')>()), withWorkDirectory: fakeWithWorkDirectory };
+});
+
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createServer } from '../src/server.js';

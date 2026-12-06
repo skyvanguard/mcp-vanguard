@@ -1,5 +1,8 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { existsSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fakeChild, type SpawnFn } from './helpers/fake-child.js';
+import { fakeExecutablePath } from './helpers/fake-path.js';
 
 // Capture every spawn: these tests check what reaches the OS, not the tools.
 const spawnMock = vi.hoisted(() => vi.fn<SpawnFn>());
@@ -8,9 +11,15 @@ vi.mock('child_process', async (importOriginal) => ({
   spawn: spawnMock
 }));
 
-import { executeWindows } from '../src/executor/windows.js';
-import { executeWSL } from '../src/executor/wsl.js';
+// PATH lookup has its own tests (command-path.test.ts); here it is a stub.
+const resolveMock = vi.hoisted(() => vi.fn<(command: string) => Promise<string | undefined>>());
+vi.mock('../src/executor/command-path.js', () => ({ resolveWindowsCommand: resolveMock }));
+
+import { executeWindows, checkCommandExists } from '../src/executor/windows.js';
+import { executeWSL, checkWSLAvailable, convertWindowsPathToWSL } from '../src/executor/wsl.js';
 import { isAllowedCommand } from '../src/executor/allowlist.js';
+import { auditLogger } from '../src/utils/audit.js';
+import { NO_WORK_DIRECTORY } from '../src/executor/work-dir.js';
 
 // Strings that run a second command if any shell (cmd.exe or bash) reads them.
 const HOSTILE_ARGS = [
@@ -24,18 +33,24 @@ const HOSTILE_ARGS = [
   'two words'
 ];
 
-describe('executors start programs without a shell', () => {
-  beforeEach(() => {
-    spawnMock.mockReset();
-    spawnMock.mockImplementation(() => fakeChild());
-  });
+beforeEach(() => {
+  spawnMock.mockReset();
+  spawnMock.mockImplementation(() => fakeChild());
+  resolveMock.mockReset();
+  resolveMock.mockImplementation(async (command) => fakeExecutablePath(command));
+});
 
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+describe('executors start programs without a shell', () => {
   it('executeWindows passes each argument as its own literal argv entry, with shell: false', async () => {
     await executeWindows('nslookup', ['-type=AXFR', ...HOSTILE_ARGS]);
 
     expect(spawnMock).toHaveBeenCalledTimes(1);
-    const [command, args, options] = spawnMock.mock.calls[0];
-    expect(command).toBe('nslookup');
+    const [, args, options] = spawnMock.mock.calls[0];
     expect(args).toEqual(['-type=AXFR', ...HOSTILE_ARGS]);
     expect(options.shell).toBe(false);
   });
@@ -44,11 +59,13 @@ describe('executors start programs without a shell', () => {
     await executeWSL('dig', ['AXFR', ...HOSTILE_ARGS], { distro: 'kali-linux' });
 
     expect(spawnMock).toHaveBeenCalledTimes(1);
-    const [command, args, options] = spawnMock.mock.calls[0];
-    expect(command).toBe('wsl');
-    expect(args).toEqual(['-d', 'kali-linux', '--exec', 'dig', 'AXFR', ...HOSTILE_ARGS]);
+    const [, args, options] = spawnMock.mock.calls[0];
+    expect(args).toEqual([
+      '-d', 'kali-linux', '--exec',
+      'env', '-C', convertWindowsPathToWSL(String(options.cwd)), '--',
+      'dig', 'AXFR', ...HOSTILE_ARGS
+    ]);
     expect(args).not.toContain('bash');
-    expect(args).not.toContain('--');
     expect(options.shell).toBeFalsy();
   });
 
@@ -74,6 +91,98 @@ describe('executors start programs without a shell', () => {
       expect(result.success).toBe(false);
     }
     expect(spawnMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('executors start programs by their absolute path from PATH', () => {
+  it('executeWindows spawns the resolved path, not the bare name', async () => {
+    await executeWindows('nmap', ['-sV']);
+
+    expect(resolveMock).toHaveBeenCalledWith('nmap');
+    expect(spawnMock.mock.calls[0][0]).toBe(fakeExecutablePath('nmap'));
+  });
+
+  it('executeWSL spawns the resolved wsl.exe', async () => {
+    await executeWSL('dig', ['example.com'], { distro: 'kali-linux' });
+
+    expect(resolveMock).toHaveBeenCalledWith('wsl');
+    expect(spawnMock.mock.calls[0][0]).toBe(fakeExecutablePath('wsl'));
+  });
+
+  it('starts every program in a new empty directory, never the server\'s working directory', async () => {
+    const seen: Array<{ dir: string; entries: string[] }> = [];
+    spawnMock.mockImplementation((_file, _args, options) => {
+      const dir = String(options.cwd);
+      seen.push({ dir, entries: readdirSync(dir) });
+      return fakeChild();
+    });
+
+    await executeWindows('nmap', ['-sV']);
+    await executeWSL('dig', ['example.com']);
+    await checkWSLAvailable();
+
+    expect(seen).toHaveLength(3);
+    expect(new Set(seen.map(({ dir }) => dir)).size).toBe(3);
+    for (const { dir, entries } of seen) {
+      expect(dir).not.toBe(process.cwd());
+      expect(dir.startsWith(tmpdir())).toBe(true);
+      expect(entries).toEqual([]);
+      expect(existsSync(dir)).toBe(false);
+    }
+  });
+
+  it('spawns nothing when the program is not on PATH', async () => {
+    resolveMock.mockResolvedValue(undefined);
+
+    const win = await executeWindows('nmap', []);
+    const wsl = await executeWSL('dig', ['example.com']);
+
+    expect(win).toMatchObject({ success: false, stderr: 'Command not found on PATH: nmap' });
+    expect(wsl).toMatchObject({ success: false, stderr: 'WSL not found: wsl.exe is not on PATH' });
+    expect(await checkWSLAvailable()).toBe(false);
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it('audit-logs a command that could not start', async () => {
+    resolveMock.mockResolvedValue(undefined);
+    const logSpy = vi.spyOn(auditLogger, 'logCommandExecution');
+
+    await executeWindows('nmap', ['-sV']);
+    await executeWSL('dig', ['example.com']);
+
+    expect(logSpy).toHaveBeenCalledWith('nmap', ['-sV'], null, expect.any(Number));
+    expect(logSpy).toHaveBeenCalledWith('wsl:dig', ['example.com'], null, expect.any(Number));
+  });
+
+  it('spawns nothing, and says why, when no work directory can be created', async () => {
+    for (const name of ['TEMP', 'TMP', 'TMPDIR']) vi.stubEnv(name, 'relative-temp');
+    const logSpy = vi.spyOn(auditLogger, 'logCommandExecution');
+
+    const win = await executeWindows('nmap', ['-sV']);
+    const wsl = await executeWSL('dig', ['example.com']);
+
+    for (const result of [win, wsl]) {
+      expect(result).toMatchObject({ success: false, stderr: NO_WORK_DIRECTORY, exitCode: null });
+    }
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(logSpy).toHaveBeenCalledWith('nmap', ['-sV'], null, expect.any(Number));
+  });
+});
+
+describe('checkCommandExists', () => {
+  it('answers from PATH lookup without starting any program', async () => {
+    expect(await checkCommandExists('nmap')).toBe(true);
+
+    resolveMock.mockResolvedValue(undefined);
+    expect(await checkCommandExists('nmap')).toBe(false);
+
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it('is false for commands executeWindows would refuse', async () => {
+    expect(await checkCommandExists('powershell')).toBe(false);
+    expect(await checkCommandExists('where')).toBe(false);
+    expect(resolveMock).not.toHaveBeenCalled();
   });
 });
 

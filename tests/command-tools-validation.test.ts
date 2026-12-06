@@ -9,6 +9,17 @@ vi.mock('child_process', async (importOriginal) => ({
   spawn: spawnMock
 }));
 
+// Every program is "on PATH", so tools take the Windows path on any machine.
+vi.mock('../src/executor/command-path.js', async () => {
+  const { fakeExecutablePath } = await import('./helpers/fake-path.js');
+  return { resolveWindowsCommand: async (command: string) => fakeExecutablePath(command) };
+});
+vi.mock('../src/executor/work-dir.js', async (importOriginal) => {
+  const { fakeWithWorkDirectory } = await import('./helpers/fake-path.js');
+  return { ...(await importOriginal<typeof import('../src/executor/work-dir.js')>()), withWorkDirectory: fakeWithWorkDirectory };
+});
+
+import { fakeExecutablePath } from './helpers/fake-path.js';
 import { setScope } from '../src/config.js';
 import { traceroute, tracerouteSchema } from '../src/tools/network/traceroute.js';
 import { pingSweep, pingSweepSchema } from '../src/tools/network/ping-sweep.js';
@@ -82,14 +93,14 @@ describe('tools that build command lines validate the target first', () => {
   it('nuclei receives the normalized URL whose host was checked', async () => {
     await nucleiScan(nucleiSchema.parse({ target: 'HTTPS://Example.com' }));
 
-    const nuclei = spawnMock.mock.calls.find(([command]) => command === 'nuclei');
+    const nuclei = spawnMock.mock.calls.find(([command]) => command === fakeExecutablePath('nuclei'));
     expect(nuclei?.[1].slice(0, 2)).toEqual(['-target', 'https://example.com/']);
   });
 
   it('passes the canonical target, not the raw input, to the command', async () => {
     await traceroute(tracerouteSchema.parse({ target: 'Example.COM.' }));
 
-    const tracert = spawnMock.mock.calls.find(([command]) => command === 'tracert');
+    const tracert = spawnMock.mock.calls.find(([command]) => command === fakeExecutablePath('tracert'));
     expect(tracert?.[1].at(-1)).toBe('example.com');
   });
 
