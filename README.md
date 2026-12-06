@@ -4,16 +4,16 @@
 [![Node.js](https://img.shields.io/badge/Node.js-20+-green.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
 [![MCP](https://img.shields.io/badge/MCP-Compatible-purple.svg)](https://modelcontextprotocol.io/)
-[![Tools](https://img.shields.io/badge/Tools-89-orange.svg)](#tools-89-total)
-[![Tests](https://img.shields.io/badge/Tests-178-brightgreen.svg)](#development)
+[![Tools](https://img.shields.io/badge/Tools-88-orange.svg)](#tools-88-total)
+[![Tests](https://img.shields.io/badge/Tests-481-brightgreen.svg)](#development)
 
-A security pentesting MCP Server with **89 tools** across **10 categories** for Claude integration. Features native **Windows/WSL bridge** for using Kali Linux tools from any terminal — zero new npm dependencies.
+A security pentesting MCP Server with **88 tools** across **10 categories** for Claude integration. Features native **Windows/WSL bridge** for using Kali Linux tools from any terminal — zero new npm dependencies.
 
 ## Features
 
-- **89 Security Tools** across 10 categories: recon, web, OSINT, network, exploit, crypto, cloud, container, analysis, and utilities
+- **88 Security Tools** across 10 categories: recon, web, OSINT, network, exploit, crypto, cloud, container, analysis, and utilities
 - **Registry Architecture**: Auto-discoverable tools with self-describing schemas, permissions, and execution modes
-- **WSL Bridge**: Transparently execute Kali Linux tools (nmap, john, enum4linux, etc.) from Windows
+- **WSL Bridge**: Transparently execute Kali Linux tools (nmap, john, smbclient, etc.) from Windows
 - **Hybrid Execution**: Native Node.js, external APIs, WSL subprocesses, or automatic fallback
 - **Scope Management**: Prevent scanning outside authorized targets
 - **Permission Tiers**: SAFE (passive) / DANGEROUS (active, scope required) / BLOCKED (unknown)
@@ -62,7 +62,7 @@ Add to your Claude MCP configuration:
 }
 ```
 
-## Tools (89 total)
+## Tools (88 total)
 
 ### Reconnaissance (4 tools)
 
@@ -98,7 +98,7 @@ Add to your Claude MCP configuration:
 | `vanguard_os_detect` | OS fingerprinting with nmap | DANGEROUS |
 | `vanguard_banner_grab` | Grab service banners via TCP | DANGEROUS |
 | `vanguard_snmp_enum` | Enumerate SNMP data (WSL) | DANGEROUS |
-| `vanguard_smb_enum` | Enumerate SMB shares and users (WSL) | DANGEROUS |
+| `vanguard_smb_enum` | Enumerate SMB shares with smbclient (WSL) | DANGEROUS |
 | `vanguard_ldap_enum` | Enumerate LDAP directory (WSL) | DANGEROUS |
 | `vanguard_dns_zone_transfer` | Attempt DNS zone transfer (AXFR) | DANGEROUS |
 | `vanguard_arp_scan` | ARP discovery on local network (WSL) | DANGEROUS |
@@ -169,13 +169,12 @@ Add to your Claude MCP configuration:
 | `vanguard_firebase_check` | Firebase project exposure check | SAFE |
 | `vanguard_cloud_enum` | Enumerate cloud resources by keyword permutations | SAFE |
 
-### Container Security (5 tools)
+### Container Security (4 tools)
 
 | Tool | Description | Permission |
 |------|-------------|------------|
 | `vanguard_docker_socket` | Check for exposed Docker daemon (TCP 2375/2376) | DANGEROUS |
 | `vanguard_k8s_api` | Kubernetes API/Kubelet unauthenticated access check | DANGEROUS |
-| `vanguard_container_escape` | Container escape vector detection (socket, caps, mounts) | DANGEROUS |
 | `vanguard_registry_enum` | Docker Registry v2 repository/tag enumeration | DANGEROUS |
 | `vanguard_helm_audit` | Helm chart security audit (privileged, capabilities, secrets) | SAFE |
 
@@ -214,10 +213,10 @@ Add to your Claude MCP configuration:
 | Exploitation | 10 | 0 | 10 |
 | Crypto | 8 | 5 | 3 |
 | Cloud | 8 | 5 | 3 |
-| Container | 5 | 1 | 4 |
+| Container | 4 | 1 | 3 |
 | Analysis | 9 | 9 | 0 |
 | Utilities | 5 | 5 | 0 |
-| **Total** | **89** | **53** | **36** |
+| **Total** | **88** | **53** | **35** |
 
 ## Permission Tiers
 
@@ -354,7 +353,7 @@ mcp-vanguard/
 │   │   ├── exploit/          # 10 exploitation tools
 │   │   ├── crypto/           # 8 password & crypto tools
 │   │   ├── cloud/            # 8 cloud security tools
-│   │   ├── container/        # 5 container security tools
+│   │   ├── container/        # 4 container security tools
 │   │   ├── analysis/         # 9 analysis & reporting tools
 │   │   └── utils/            # 5 utility tools
 │   └── utils/
@@ -366,7 +365,7 @@ mcp-vanguard/
 │       ├── audit.ts          # Audit logging
 │       ├── safe-error.ts     # Safe error handling
 │       └── zod-to-json.ts    # Zod schema → JSON Schema
-├── tests/                    # 178 Vitest tests
+├── tests/                    # 481 Vitest tests
 ├── dist/                     # Compiled output
 └── package.json
 ```
@@ -379,7 +378,7 @@ mcp-vanguard/
 | TypeScript | 5.0+ (dev) |
 
 **Optional (for active scanning via WSL):**
-- nmap, ffuf, nuclei, dig, john, enum4linux, smbclient, ldapsearch, ssh-audit, arp-scan, snmpwalk, cewl, searchsploit
+- nmap, ffuf, nuclei, dig, john, smbclient, ldapsearch, ssh-audit, arp-scan, snmpwalk, cewl, searchsploit, helm
 
 ## Legal Disclaimer
 

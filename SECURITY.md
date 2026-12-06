@@ -74,6 +74,14 @@ mcp-vanguard is designed for **authorized security testing only**. Users are res
 
 **WSL Executor** (`executeWSL`):
 - nmap, ffuf, nuclei, whois, dig, host, curl, wget, ping, traceroute, which, echo
+- john, cewl, searchsploit, ssh-audit, smbclient, ldapsearch, snmpwalk, arp-scan, helm, cat
+
+No shells, and not enum4linux: the classic Perl enum4linux builds shell command lines from values the target reports. Each argument reaches the program as one argv entry. Values that could be read as an option, or that a program hands to a shell (searchsploit runs its search terms through `eval`), are checked by the tool: targets, ports, paths, search terms, OIDs, base DNs and names. A test fails if a tool declares or calls a program that is not on the allowlist, and only `vanguard_helm_audit` may run `cat`.
+
+Known limits of these tools:
+- `vanguard_smb_enum` passes credentials as `--user=<user>%<password>`, so processes in the WSL distro can see the password in smbclient's command line while it runs.
+- `vanguard_helm_audit` reads any `.yaml` or `.yml` file the WSL user can read. It returns only which security patterns matched, not the content, and a repo/chart reference downloads the chart from a repository configured in helm.
+- `vanguard_ldap_enum` binds anonymously, and LDAPS needs a server certificate the distro trusts.
 
 Any command not in the allowlist will be blocked and logged as a security event.
 

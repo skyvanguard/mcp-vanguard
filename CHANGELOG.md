@@ -5,6 +5,69 @@ All notable changes to mcp-vanguard will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- Nine tools call programs that were not on the WSL allowlist, so those
+  programs never ran (exploit_search and ssh_audit fell back to an online
+  search and a banner grab). They are now on it, and each tool checks every
+  argument it passes:
+  - `vanguard_hash_crack` (john): John format names only, and wordlists
+    only under `/usr/share/seclists/` or `/usr/share/wordlists/`.
+  - `vanguard_password_gen` in wordlist mode (cewl): an http(s) URL, with
+    the scope checked on its host and the normalized URL passed to CeWL;
+    whole spider depths from 0 to 5 and word lengths from 1 to 64.
+  - `vanguard_exploit_search` (searchsploit): searchsploit runs its search
+    terms through bash `eval`, so a term like `$(id)` would run as a
+    command. A query is now at most 10 words made of letters, digits and
+    `. _ : + -`, none starting with `-`, also when the tool falls back to
+    the online search.
+  - `vanguard_ssh_audit`, `vanguard_smb_enum`, `vanguard_ldap_enum` and
+    `vanguard_snmp_enum`: a hostname or IP address, normalized, and whole
+    ports. An SNMP OID or LDAP base DN cannot start with `-`, including a
+    base DN the LDAP server reports. An SMB user name cannot contain `%`,
+    where smbclient would split it into the password.
+  - `vanguard_arp_scan`: an IPv4 address, a range or `localnet` (which a
+    non-empty scope must list), and an interface name.
+  - `vanguard_helm_audit`: a chart directory, repo/chart reference or
+    release name (no flags, no URLs), and a values file given as an
+    absolute `.yaml` or `.yml` path. A repo/chart reference downloads the
+    chart from a repository configured in helm.
+- `vanguard_smb_enum` no longer runs enum4linux. The classic Perl script
+  builds shell command lines from the user name, the password, and the
+  workgroup and share names the target reports, so a hostile SMB server
+  could run commands on the machine running the scan.
+- A test now fails when a tool declares or calls a WSL program that is not
+  on the allowlist, calls `executeWSL` with a program that is not a string
+  literal, or runs `cat` from any tool other than `vanguard_helm_audit`.
+
+### Removed
+- **Breaking:** `vanguard_container_escape`. It inspected the WSL distro the
+  server runs in, never a target, and its environment check reported the
+  operator's own secrets. It never ran, because `bash` is not on the
+  allowlist.
+
+### Changed
+- `vanguard_smb_enum` lists shares only, with smbclient; the users, OS and
+  workgroup came from enum4linux. A failed listing, including a refused
+  logon (which smbclient prints on stdout), is now a failure, not success
+  with no shares.
+- `vanguard_exploit_search` filters `type` on the results. It passed `-t`,
+  which makes searchsploit search titles only and read the type as a
+  search word. `totalFound` counts every match, not only those within
+  `limit`, and `limit` must be a whole number from 1 to 200.
+- `vanguard_ldap_enum` uses `ldaps://` on ports 636 and 3269 (Global
+  Catalog) and brackets IPv6 addresses. Its `anonymous` option is gone: it
+  never changed anything, and the bind is always anonymous.
+- `vanguard_snmp_enum` reaches IPv6 agents over `udp6`.
+- `npm publish` empties `dist` before building, so a removed module such as
+  `container-escape.js` is not published from an old build.
+- `vanguard_arp_scan` notes that in WSL 2 with NAT networking only the WSL
+  virtual network is reachable by ARP.
+- `vanguard_hash_crack` reads the result with the format the hash was
+  cracked as (`john --show` without it reports nothing cracked), and says
+  when john guessed the hash type, as it does with 32 hex digits (LM).
+
 ## [2.8.0] - 2026-12-14
 
 ### Security
