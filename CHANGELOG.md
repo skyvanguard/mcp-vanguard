@@ -35,8 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `extractHost` no longer searches the text for a URL when the input does
   not parse as one. `evil.test/?u=https://in-scope.test` used to be checked
   as `in-scope.test` while the tool contacted `evil.test`; such input is
-  now returned unchanged and fails the scope check. This affects every tool
-  that checks the scope of a URL.
+  now returned unchanged and fails the scope check. It also no longer
+  swaps `FUZZ` for `test` before parsing: `https://myFUZZ.com/` was checked
+  as `mytest.com` while the tool contacted `myfuzz.com` (found by Dmitry
+  Sergeev while reviewing the fix). This affects every tool that checks the
+  scope of a URL.
 - Scope matching is exact: a target that is not a hostname, IP address or
   CIDR range is never in scope, and CIDR rules match by address
   containment. Before, `x & calc & .example.com` passed a scope of

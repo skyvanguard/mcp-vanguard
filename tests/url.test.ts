@@ -15,9 +15,24 @@ describe('extractHost', () => {
     expect(extractHost('https://api.v2.example.com/')).toBe('api.v2.example.com');
   });
 
-  it('tolerates the ffuf FUZZ placeholder', () => {
+  it('returns the host a request goes to, with FUZZ left as it is', () => {
     expect(extractHost('https://example.com/FUZZ')).toBe('example.com');
-    expect(extractHost('https://FUZZ.example.com/')).toBe('test.example.com');
+    expect(extractHost('https://FUZZ.example.com/')).toBe('fuzz.example.com');
+    expect(extractHost('https://myFUZZ.com/')).toBe('myfuzz.com');
+    // Not a valid port: returned unchanged, so the scope check refuses it.
+    expect(extractHost('https://example.com:FUZZ/')).toBe('https://example.com:FUZZ/');
+  });
+
+  // Regression: FUZZ used to be swapped for `test` before parsing, so the
+  // scope check saw a different host than the request (reported in GHSA-67j6-cm46-42gc).
+  it('checks myFUZZ.com as itself, not as an in-scope mytest.com', () => {
+    setScope(['mytest.com']);
+    try {
+      expect(isInScope(extractHost('https://myFUZZ.com/'))).toBe(false);
+      expect(isInScope(extractHost('https://FUZZ.mytest.com/'))).toBe(true);
+    } finally {
+      setScope([]);
+    }
   });
 
   it('returns the input unchanged when URL() throws', () => {
