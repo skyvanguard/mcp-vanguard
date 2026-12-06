@@ -1,12 +1,23 @@
+import { posix } from 'node:path';
 import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
 import { formatTarget, parseTarget } from '../../utils/target.js';
-import { executeWindows, checkCommandExists } from '../../executor/windows.js';
+import { executeWindows, checkCommandExists, type ExecutionResult } from '../../executor/windows.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
 
+// A relative path: no absolute path, `..`, URL, drive letter or comma (nuclei
+// splits `-t` on commas). nuclei resolves it against its working directory
+// before its templates directory; the executors start it in a new empty
+// directory (see withWorkDirectory), so it resolves to the templates.
+const TEMPLATE_PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+
+const INVALID_TEMPLATE =
+  'Invalid template: give a path relative to the nuclei templates directory (e.g., http/cves/ or http/cves/2021/CVE-2021-44228.yaml)';
+
 export const nucleiSchema = z.object({
-  target: z.string().describe('Target URL or file with list of URLs'),
-  templates: z.array(z.string()).optional().describe('Specific template IDs or paths'),
+  target: z.string().describe('Target URL, hostname, IP address or CIDR range'),
+  templates: z.array(z.string()).optional()
+    .describe('Template paths relative to the nuclei templates directory (e.g., http/cves/ or http/exposures/)'),
   tags: z.array(z.string()).optional().describe('Filter templates by tags (e.g., cve, rce, sqli)'),
   severity: z.array(z.enum(['info', 'low', 'medium', 'high', 'critical'])).optional()
     .describe('Filter by severity level'),
@@ -31,7 +42,7 @@ interface NucleiResult {
   tags?: string[];
 }
 
-export async function nucleiScan(input: NucleiInput): Promise<{
+interface NucleiScanResult {
   success: boolean;
   target: string;
   results: NucleiResult[];
@@ -42,8 +53,10 @@ export async function nucleiScan(input: NucleiInput): Promise<{
     duration: number;
   };
   error?: string;
-}> {
-  const { target, timeout } = input;
+}
+
+export async function nucleiScan(input: NucleiInput): Promise<NucleiScanResult> {
+  const { target } = input;
 
   // nuclei splits its target flag on commas, so `https://in-scope/?a,http://other`
   // would scan a host the scope check below never saw.
@@ -75,20 +88,24 @@ export async function nucleiScan(input: NucleiInput): Promise<{
     };
   }
 
+  if (input.templates?.some(template => !isTemplatePath(template))) {
+    return { success: false, target, results: [], error: INVALID_TEMPLATE };
+  }
+
   // nuclei gets the normalized form, so what runs is exactly what was checked.
   const checkedInput: NucleiInput = { ...input, target: resolved.value };
 
   const nucleiAvailableWindows = await checkCommandExists('nuclei');
 
   if (nucleiAvailableWindows) {
-    return runNucleiWindows(checkedInput);
+    return runNuclei(checkedInput, executeWindows);
   }
 
   const config = getConfig();
   if (config.wslEnabled) {
     const nucleiAvailableWSL = await checkWSLCommandExists('nuclei');
     if (nucleiAvailableWSL) {
-      return runNucleiWSL(checkedInput);
+      return runNuclei(checkedInput, executeWSL);
     }
   }
 
@@ -100,54 +117,28 @@ export async function nucleiScan(input: NucleiInput): Promise<{
   };
 }
 
-async function runNucleiWindows(input: NucleiInput): Promise<{
-  success: boolean;
-  target: string;
-  results: NucleiResult[];
-  stats?: {
-    templatesLoaded: number;
-    hostsScanned: number;
-    matchesFound: number;
-    duration: number;
-  };
-  error?: string;
-}> {
+/**
+ * Run nuclei with `execute` (the Windows or the WSL executor). A run that
+ * fails without output, such as one that could not start, is a failure,
+ * not a scan with no findings.
+ */
+async function runNuclei(
+  input: NucleiInput,
+  execute: (command: string, args: string[], options: { timeout?: number }) => Promise<ExecutionResult>
+): Promise<NucleiScanResult> {
   const args = buildNucleiArgs(input);
 
   const startTime = Date.now();
-  const result = await executeWindows('nuclei', args, { timeout: input.timeout });
+  const result = await execute('nuclei', args, { timeout: input.timeout });
 
-  const results = parseNucleiJsonlOutput(result.stdout);
-
-  return {
-    success: true,
-    target: input.target,
-    results,
-    stats: {
-      templatesLoaded: 0,
-      hostsScanned: 1,
-      matchesFound: results.length,
-      duration: Date.now() - startTime
-    }
-  };
-}
-
-async function runNucleiWSL(input: NucleiInput): Promise<{
-  success: boolean;
-  target: string;
-  results: NucleiResult[];
-  stats?: {
-    templatesLoaded: number;
-    hostsScanned: number;
-    matchesFound: number;
-    duration: number;
-  };
-  error?: string;
-}> {
-  const args = buildNucleiArgs(input);
-
-  const startTime = Date.now();
-  const result = await executeWSL('nuclei', args, { timeout: input.timeout });
+  if (!result.success && !result.stdout) {
+    return {
+      success: false,
+      target: input.target,
+      results: [],
+      error: result.stderr || (result.timedOut ? 'nuclei timed out' : 'nuclei execution failed')
+    };
+  }
 
   const results = parseNucleiJsonlOutput(result.stdout);
 
@@ -187,6 +178,11 @@ function resolveNucleiTarget(target: string): { value: string; host: string } | 
   } catch {
     return null;
   }
+}
+
+/** Whether `template` is a normalized path inside the templates directory. */
+function isTemplatePath(template: string): boolean {
+  return TEMPLATE_PATH.test(template) && posix.normalize(template) === template;
 }
 
 function buildNucleiArgs(input: NucleiInput): string[] {
