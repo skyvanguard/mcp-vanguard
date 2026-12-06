@@ -7,9 +7,14 @@ import { NO_WORK_DIRECTORY, withWorkDirectory } from './work-dir.js';
 
 // Fixed at build time, with no shells or interpreters (bash, sh, python):
 // they would run whatever their arguments say, which defeats the allowlist.
+// Each program here takes only arguments its tool has checked; see the tool
+// before adding one. Not here either: enum4linux, which builds shell command
+// lines from values the target reports.
 const WSL_COMMAND_ALLOWLIST: ReadonlySet<string> = new Set([
   'nmap', 'ffuf', 'nuclei', 'whois', 'dig', 'host',
-  'curl', 'wget', 'ping', 'traceroute', 'which', 'echo'
+  'curl', 'wget', 'ping', 'traceroute', 'which', 'echo',
+  'john', 'cewl', 'searchsploit', 'ssh-audit', 'smbclient',
+  'ldapsearch', 'snmpwalk', 'arp-scan', 'helm', 'cat'
 ]);
 
 export function getWSLAllowlist(): string[] {

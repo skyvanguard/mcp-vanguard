@@ -5,11 +5,13 @@ import { z } from 'zod';
 import { getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists, convertWindowsPathToWSL } from '../../executor/wsl.js';
 import { auditLogger, AuditLevel } from '../../utils/audit.js';
+import { isWordlistPath, WORDLIST_DIRECTORIES } from '../../utils/wordlist.js';
 
 export const hashCrackSchema = z.object({
   hash: z.string().describe('Hash to crack'),
-  format: z.string().optional().describe('John format (e.g., "raw-md5", "bcrypt"). Auto-detected if omitted.'),
-  wordlist: z.string().default('/usr/share/wordlists/rockyou.txt').describe('Path to wordlist in WSL'),
+  format: z.string().optional().describe('John format name (e.g., "raw-md5", "bcrypt"). Auto-detected if omitted.'),
+  wordlist: z.string().default('/usr/share/wordlists/rockyou.txt')
+    .describe(`Wordlist file in WSL, under ${WORDLIST_DIRECTORIES}`),
   timeout: z.number().default(60000).describe('Timeout in milliseconds (default 60s)'),
 });
 
@@ -29,6 +31,9 @@ const TEMP_DIR_PREFIX = 'mcp-vanguard-hash-';
 const SHOW_TIMEOUT_MS = 10000;
 const CLEANUP_RETRIES = 3;
 
+// A John format name (raw-md5, bcrypt, nt, dynamic_0), passed as `--format=<name>`.
+const JOHN_FORMAT = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
 export async function hashCrack(input: HashCrackInput): Promise<HashCrackResult> {
   const { hash } = input;
   const config = getConfig();
@@ -39,6 +44,15 @@ export async function hashCrack(input: HashCrackInput): Promise<HashCrackResult>
 
   if (/[\r\n]/.test(hash)) {
     return { success: false, hash, cracked: false, error: 'Hash must be a single line' };
+  }
+
+  if (input.format !== undefined && !JOHN_FORMAT.test(input.format)) {
+    return { success: false, hash, cracked: false, error: 'Invalid format: give a John format name such as raw-md5 or bcrypt' };
+  }
+
+  // john reads every line of the wordlist, so it must be a wordlist, not any local file.
+  if (!isWordlistPath(input.wordlist)) {
+    return { success: false, hash, cracked: false, error: `Invalid wordlist: use a file under ${WORDLIST_DIRECTORIES}` };
   }
 
   const available = await checkWSLCommandExists('john');
@@ -83,25 +97,41 @@ async function crackInDirectory(workDir: string, input: HashCrackInput): Promise
   args.push(wslHashFile);
 
   const result = await executeWSL('john', args, { timeout });
+  const output = `${result.stdout}\n${result.stderr}`;
 
   if (result.timedOut) {
     return { success: false, hash, cracked: false, error: `John the Ripper timed out after ${timeout} ms` };
   }
-  if (`${result.stdout}\n${result.stderr}`.includes('No password hashes loaded')) {
+  if (output.includes('No password hashes loaded')) {
     return { success: false, hash, cracked: false, error: 'Invalid hash format. Try specifying --format.' };
   }
   if (!result.success && !result.stdout) {
     return { success: false, hash, cracked: false, error: result.stderr || 'John the Ripper failed' };
   }
 
-  const showResult = await executeWSL('john', ['--show', wslHashFile], { timeout: SHOW_TIMEOUT_MS });
-  const crackedMatch = (showResult.stdout || '').match(/^(.+?):(.+?)$/m);
+  // john --show reports nothing cracked unless it gets the format the hash was loaded as.
+  const loadedFormat = format ?? loadedFormatOf(output);
+  const showArgs = loadedFormat ? ['--show', `--format=${loadedFormat}`, wslHashFile] : ['--show', wslHashFile];
+  const showResult = await executeWSL('john', showArgs, { timeout: SHOW_TIMEOUT_MS });
+  // The hash file has no user name, so john shows a cracked hash as `?:<password>`;
+  // other lines (warnings, the count) also contain colons.
+  const crackedMatch = (showResult.stdout || '').match(/^\?:(.*)$/m);
 
   if (crackedMatch) {
-    return { success: true, hash, cracked: true, password: crackedMatch[2], format };
+    return { success: true, hash, cracked: true, password: crackedMatch[1], format: loadedFormat };
   }
 
-  return { success: true, hash, cracked: false, format, error: 'Password not found in wordlist' };
+  // A 32-hex-digit hash, for example, loads as LM unless a format says otherwise.
+  const notFound = !format && output.includes('but the string is also recognized as')
+    ? `Password not found in wordlist. The hash type is ambiguous and john loaded it as ${loadedFormat ?? 'its first guess'}; give format (e.g., raw-md5) to choose another.`
+    : 'Password not found in wordlist';
+  return { success: true, hash, cracked: false, format: loadedFormat, error: notFound };
+}
+
+/** The format john names in its "Loaded 1 password hash (Raw-MD5 [...])" line, if it is a plain name. */
+function loadedFormatOf(output: string): string | undefined {
+  const name = output.match(/^Loaded \d+ password hash(?:es)?\b.*?\(([^\s,:)[]+)/m)?.[1];
+  return name !== undefined && JOHN_FORMAT.test(name) ? name : undefined;
 }
 
 /** Best effort: a failed cleanup is logged and must not replace the tool's result. */

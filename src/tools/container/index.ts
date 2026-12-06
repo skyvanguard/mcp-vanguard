@@ -41,13 +41,13 @@ export const containerTools: ToolDefinition[] = [
   },
   {
     name: 'vanguard_helm_audit',
-    description: 'Audit Helm chart/values for security issues (privileged, capabilities, secrets, mounts). SAFE: Static analysis.',
+    description: 'Audit Helm chart/values for security issues (privileged, capabilities, secrets, mounts). SAFE: Static analysis; a repo/chart reference is downloaded from a repository configured in helm.',
     category: 'container',
     permission: PermissionTier.SAFE,
     schema: helmAuditSchema,
     handler: helmAudit,
     executionMode: 'hybrid',
-    wslCommands: ['helm'],
+    wslCommands: ['helm', 'cat'],
     tags: ['helm', 'kubernetes', 'audit', 'security'],
   },
 ];

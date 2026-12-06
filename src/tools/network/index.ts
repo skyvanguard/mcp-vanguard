@@ -94,19 +94,19 @@ export const networkTools: ToolDefinition[] = [
   },
   {
     name: 'vanguard_smb_enum',
-    description: 'Enumerate SMB shares, users, and OS info. DANGEROUS: Active enumeration. Requires WSL.',
+    description: 'List SMB shares with smbclient, anonymously or with credentials. DANGEROUS: Active enumeration. Requires WSL.',
     category: 'network',
     permission: PermissionTier.DANGEROUS,
     schema: smbEnumSchema,
     handler: smbEnum,
     executionMode: 'wsl',
-    wslCommands: ['smbclient', 'enum4linux'],
+    wslCommands: ['smbclient'],
     requiresScope: true,
     tags: ['smb', 'shares', 'enumeration', 'windows']
   },
   {
     name: 'vanguard_ldap_enum',
-    description: 'Enumerate LDAP directory (users, groups, OUs). DANGEROUS: Active enumeration. Requires WSL.',
+    description: 'Enumerate LDAP directory (users, groups, OUs) with an anonymous bind. DANGEROUS: Active enumeration. Requires WSL.',
     category: 'network',
     permission: PermissionTier.DANGEROUS,
     schema: ldapEnumSchema,

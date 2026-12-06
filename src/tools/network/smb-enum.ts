@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
+import { toCommandTarget, HOST_OR_IP } from '../../utils/target.js';
 
 export const smbEnumSchema = z.object({
   target: z.string().describe('Target IP or hostname'),
@@ -15,16 +16,22 @@ interface SmbShare {
   name: string;
   type: string;
   comment?: string;
-  access?: string;
 }
 
 interface SmbEnumResult {
-  shares: SmbShare[];
-  users: string[];
-  osInfo?: string;
-  workgroup?: string;
+  readonly shares: readonly SmbShare[];
 }
 
+const NO_SHARES: SmbEnumResult = Object.freeze({ shares: Object.freeze([]) });
+
+/**
+ * List a host's SMB shares with smbclient.
+ *
+ * enum4linux is deliberately not used: the classic Perl script builds shell
+ * command lines from the user name, the password, and the workgroup and
+ * share names the target itself reports, so a hostile SMB server could run
+ * commands on this machine.
+ */
 export async function smbEnum(input: SmbEnumInput): Promise<{
   success: boolean;
   target: string;
@@ -33,62 +40,52 @@ export async function smbEnum(input: SmbEnumInput): Promise<{
 }> {
   const { target, username, password, timeout } = input;
 
-  if (!isInScope(target)) {
+  const checked = toCommandTarget(target, HOST_OR_IP);
+  if (!checked.ok) {
+    return { success: false, target, result: NO_SHARES, error: checked.error };
+  }
+  const host = checked.value;
+
+  // smbclient splits --user= at the first %, so a % in the user name would
+  // move the rest of it into the password.
+  if (/[%\x00-\x1f]/.test(username)) {
+    return { success: false, target, result: NO_SHARES, error: 'Invalid username: it cannot contain % or control characters' };
+  }
+
+  if (!isInScope(host)) {
     return {
       success: false,
       target,
-      result: { shares: [], users: [] },
-      error: `Target ${target} is not in scope. Use vanguard_set_scope first.`
+      result: NO_SHARES,
+      error: `Target ${host} is not in scope. Use vanguard_set_scope first.`
     };
   }
 
   const config = getConfig();
   if (!config.wslEnabled) {
-    return { success: false, target, result: { shares: [], users: [] }, error: 'WSL required for SMB enumeration' };
+    return { success: false, target, result: NO_SHARES, error: 'WSL required for SMB enumeration' };
   }
 
-  const enumResult: SmbEnumResult = { shares: [], users: [] };
-
-  // Try smbclient for share enumeration
-  const smbAvailable = await checkWSLCommandExists('smbclient');
-  if (smbAvailable) {
-    const authArgs = username
-      ? ['-U', `${username}%${password}`]
-      : ['-N'];
-    const smbResult = await executeWSL('smbclient', ['-L', target, ...authArgs], { timeout });
-    if (smbResult.stdout) {
-      enumResult.shares = parseSmbShares(smbResult.stdout);
-    }
+  if (!(await checkWSLCommandExists('smbclient'))) {
+    return { success: false, target, result: NO_SHARES, error: 'smbclient not found in WSL. Install: apt install smbclient' };
   }
 
-  // Try enum4linux for deeper enumeration
-  const enum4Available = await checkWSLCommandExists('enum4linux');
-  if (enum4Available) {
-    const args = username
-      ? ['-u', username, '-p', password, '-a', target]
-      : ['-a', target];
-    const enumRes = await executeWSL('enum4linux', args, { timeout });
-    if (enumRes.stdout) {
-      const parsed = parseEnum4linux(enumRes.stdout);
-      enumResult.users = parsed.users;
-      enumResult.osInfo = parsed.osInfo;
-      enumResult.workgroup = parsed.workgroup;
-      if (enumResult.shares.length === 0) {
-        enumResult.shares = parsed.shares;
-      }
-    }
+  // Each option is one argv entry in `--name=value` form, so no value can be
+  // read as another option. While smbclient runs, other processes in the
+  // distro can see the password in its command line.
+  const authArgs = username ? [`--user=${username}%${password}`] : ['--no-pass'];
+  const result = await executeWSL('smbclient', [`--list=${host}`, ...authArgs], { timeout });
+
+  const shares = parseSmbShares(result.stdout);
+
+  // A refused logon exits 1 with `session setup failed: NT_STATUS_LOGON_FAILURE`
+  // on stdout, and a refused connection with the error on stderr.
+  if (!result.success && shares.length === 0) {
+    const error = result.stderr.trim() || result.stdout.trim() || (result.timedOut ? 'smbclient timed out' : 'smbclient failed');
+    return { success: false, target, result: NO_SHARES, error };
   }
 
-  if (!smbAvailable && !enum4Available) {
-    return {
-      success: false,
-      target,
-      result: enumResult,
-      error: 'Neither smbclient nor enum4linux found in WSL'
-    };
-  }
-
-  return { success: true, target, result: enumResult };
+  return { success: true, target, result: { shares } };
 }
 
 function parseSmbShares(output: string): SmbShare[] {
@@ -107,44 +104,4 @@ function parseSmbShares(output: string): SmbShare[] {
   }
 
   return shares;
-}
-
-function parseEnum4linux(output: string): { users: string[]; shares: SmbShare[]; osInfo?: string; workgroup?: string } {
-  const users: string[] = [];
-  const shares: SmbShare[] = [];
-  let osInfo: string | undefined;
-  let workgroup: string | undefined;
-
-  const lines = output.split('\n');
-  for (const line of lines) {
-    // Users
-    const userMatch = line.match(/user:\[([^\]]+)\]/);
-    if (userMatch) {
-      users.push(userMatch[1]);
-    }
-
-    // OS Info
-    const osMatch = line.match(/OS=\[([^\]]+)\]/);
-    if (osMatch) {
-      osInfo = osMatch[1];
-    }
-
-    // Workgroup
-    const wgMatch = line.match(/Domain=\[([^\]]+)\]/);
-    if (wgMatch) {
-      workgroup = wgMatch[1];
-    }
-
-    // Shares
-    const shareMatch = line.match(/^\s+(\S+)\s+(Disk|IPC|Printer)\s*(.*)/);
-    if (shareMatch) {
-      shares.push({
-        name: shareMatch[1],
-        type: shareMatch[2],
-        comment: shareMatch[3]?.trim() || undefined
-      });
-    }
-  }
-
-  return { users, shares, osInfo, workgroup };
 }

@@ -1,14 +1,21 @@
 import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
+import { toCommandTarget, type TargetKind } from '../../utils/target.js';
 
 export const arpScanSchema = z.object({
-  target: z.string().describe('Target network range (e.g., "192.168.1.0/24")'),
+  target: z.string().describe('Target IPv4 address or network range (e.g., "192.168.1.0/24"), or "localnet" for the interface\'s own network (a non-empty scope must then list "localnet"). In WSL 2 with NAT networking only the WSL virtual network is reachable by ARP.'),
   interface: z.string().optional().describe('Network interface to use'),
   timeout: z.number().default(60000).describe('Timeout in milliseconds')
 });
 
 export type ArpScanInput = z.infer<typeof arpScanSchema>;
+
+const LOCALNET = 'localnet';
+const LOCALNET_OPTION = '--localnet';
+const IP_OR_CIDR: readonly TargetKind[] = ['ip', 'cidr'];
+// A Linux interface name (at most 15 characters), passed as --interface=<name>.
+const INTERFACE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$/;
 
 interface ArpEntry {
   ip: string;
@@ -26,7 +33,26 @@ export async function arpScan(input: ArpScanInput): Promise<{
   const { target, timeout } = input;
   const iface = input.interface;
 
-  if (!isInScope(target)) {
+  // `localnet` scans the interface's own network; anything else must be an IP or a range.
+  let scanArg: string = LOCALNET_OPTION;
+  if (target !== LOCALNET) {
+    const checked = toCommandTarget(target, IP_OR_CIDR);
+    if (!checked.ok) {
+      return { success: false, target, hosts: [], totalFound: 0, error: checked.error };
+    }
+    // ARP is IPv4 only (IPv6 uses neighbor discovery).
+    if (checked.value.includes(':')) {
+      return { success: false, target, hosts: [], totalFound: 0, error: 'Invalid target: arp-scan takes IPv4 addresses and ranges only' };
+    }
+    scanArg = checked.value;
+  }
+  const scopeTarget = target === LOCALNET ? LOCALNET : scanArg;
+
+  if (iface !== undefined && !INTERFACE_NAME.test(iface)) {
+    return { success: false, target, hosts: [], totalFound: 0, error: 'Invalid interface: expected a network interface name such as eth0' };
+  }
+
+  if (!isInScope(scopeTarget)) {
     return {
       success: false,
       target,
@@ -46,14 +72,7 @@ export async function arpScan(input: ArpScanInput): Promise<{
     return { success: false, target, hosts: [], totalFound: 0, error: 'arp-scan not found in WSL. Install: apt install arp-scan' };
   }
 
-  const args = ['--localnet'];
-  if (target !== 'localnet') {
-    args.length = 0;
-    args.push(target);
-  }
-  if (iface) {
-    args.push('-I', iface);
-  }
+  const args = iface ? [scanArg, `--interface=${iface}`] : [scanArg];
 
   const result = await executeWSL('arp-scan', args, { timeout });
 

@@ -1,14 +1,25 @@
+import { posix } from 'node:path';
 import { z } from 'zod';
 import { getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
 
 export const helmAuditSchema = z.object({
-  chart: z.string().optional().describe('Helm chart path or release name to audit'),
-  values: z.string().optional().describe('Path to values.yaml file to analyze'),
+  chart: z.string().optional()
+    .describe('Chart directory in WSL, repo/chart reference, or deployed release name to audit (no URLs)'),
+  values: z.string().optional().describe('Absolute WSL path of a .yaml or .yml values file to analyze'),
   timeout: z.number().default(30000).describe('Timeout in milliseconds'),
 });
 
 export type HelmAuditInput = z.infer<typeof helmAuditSchema>;
+
+// A chart directory or a repo/chart reference. helm reads arguments that
+// start with `-` as flags (--post-renderer runs a program), and no `:` keeps
+// out URLs, which this static check should not fetch.
+const CHART_REF = /^[A-Za-z0-9/._][A-Za-z0-9._/+-]*$/;
+// A Helm release name (DNS-1123 label, at most 53 characters).
+const RELEASE_NAME = /^[a-z0-9](?:[-a-z0-9]{0,51}[a-z0-9])?$/;
+// An absolute, normalized path to a YAML file: only values files are read.
+const VALUES_PATH = /^\/[A-Za-z0-9._+/-]*\.ya?ml$/;
 
 interface HelmIssue {
   category: string;
@@ -40,6 +51,13 @@ export async function helmAudit(input: HelmAuditInput): Promise<{
 }> {
   const { chart, values, timeout } = input;
 
+  if (chart !== undefined && !CHART_REF.test(chart)) {
+    return { success: false, issues: [], source: 'none', error: 'Invalid chart: give a chart directory, a repo/chart reference or a release name' };
+  }
+  if (values !== undefined && !(VALUES_PATH.test(values) && posix.normalize(values) === values)) {
+    return { success: false, issues: [], source: 'none', error: 'Invalid values: give the absolute WSL path of a .yaml or .yml file' };
+  }
+
   // Try to get template output from Helm
   let content = '';
   let source = '';
@@ -56,7 +74,7 @@ export async function helmAudit(input: HelmAuditInput): Promise<{
       }
 
       // Try helm get values for deployed release
-      if (!content) {
+      if (!content && RELEASE_NAME.test(chart)) {
         const getResult = await executeWSL('helm', ['get', 'values', chart, '-a'], { timeout });
         if (getResult.success || getResult.stdout) {
           content = getResult.stdout || '';
@@ -68,7 +86,7 @@ export async function helmAudit(input: HelmAuditInput): Promise<{
 
   // If we have a values file path, read it via WSL
   if (!content && values && config.wslEnabled) {
-    const catResult = await executeWSL('cat', [values], { timeout: 5000 });
+    const catResult = await executeWSL('cat', ['--', values], { timeout: 5000 });
     if (catResult.success || catResult.stdout) {
       content = catResult.stdout || '';
       source = `values file: ${values}`;
@@ -80,7 +98,7 @@ export async function helmAudit(input: HelmAuditInput): Promise<{
       success: false,
       issues: [],
       source: 'none',
-      error: 'No content to audit. Provide a chart name (deployed release) or values file path. Requires helm in WSL.',
+      error: 'No content to audit. Give a chart directory, a repo/chart reference, a deployed release name (these need helm in WSL) or a values file path.',
     };
   }
 

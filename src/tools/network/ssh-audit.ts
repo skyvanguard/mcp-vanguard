@@ -2,10 +2,11 @@ import { z } from 'zod';
 import * as net from 'net';
 import { isInScope, getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
+import { toCommandTarget, HOST_OR_IP } from '../../utils/target.js';
 
 export const sshAuditSchema = z.object({
   target: z.string().describe('Target IP or hostname'),
-  port: z.number().default(22).describe('SSH port'),
+  port: z.number().int().min(1).max(65535).default(22).describe('SSH port'),
   timeout: z.number().default(15000).describe('Timeout in milliseconds')
 });
 
@@ -30,7 +31,13 @@ export async function sshAudit(input: SshAuditInput): Promise<{
 }> {
   const { target, port, timeout } = input;
 
-  if (!isInScope(target)) {
+  const checked = toCommandTarget(target, HOST_OR_IP);
+  if (!checked.ok) {
+    return { success: false, target, port, result: { banner: null, warnings: [] }, error: checked.error };
+  }
+  const host = checked.value;
+
+  if (!isInScope(host)) {
     return {
       success: false,
       target,
@@ -46,7 +53,7 @@ export async function sshAudit(input: SshAuditInput): Promise<{
   if (config.wslEnabled) {
     const sshAuditAvailable = await checkWSLCommandExists('ssh-audit');
     if (sshAuditAvailable) {
-      const result = await executeWSL('ssh-audit', ['-p', String(port), target], { timeout });
+      const result = await executeWSL('ssh-audit', ['-p', String(port), host], { timeout });
       if (result.success || result.stdout) {
         return { success: true, target, port, result: parseSshAuditOutput(result.stdout) };
       }
@@ -55,7 +62,7 @@ export async function sshAudit(input: SshAuditInput): Promise<{
 
   // Fallback: basic banner grab
   try {
-    const banner = await grabSshBanner(target, port, timeout);
+    const banner = await grabSshBanner(host, port, timeout);
     const warnings: string[] = [];
 
     if (banner) {

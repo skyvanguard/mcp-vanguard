@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isInScope, getConfig } from '../../config.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
+import { toCommandTarget, HOST_OR_IP } from '../../utils/target.js';
 
 export const snmpEnumSchema = z.object({
   target: z.string().describe('Target IP or hostname'),
@@ -11,6 +12,10 @@ export const snmpEnumSchema = z.object({
 });
 
 export type SnmpEnumInput = z.infer<typeof snmpEnumSchema>;
+
+// A numeric OID (1.3.6.1.2.1, .1.3.6) or a MIB name (system, SNMPv2-MIB::sysDescr.0).
+// snmpwalk reads it as a positional argument, so it may not start with `-`.
+const OID = /^[A-Za-z0-9.][A-Za-z0-9.:_-]*$/;
 
 interface SnmpEntry {
   oid: string;
@@ -26,7 +31,17 @@ export async function snmpEnum(input: SnmpEnumInput): Promise<{
 }> {
   const { target, community, version, oid, timeout } = input;
 
-  if (!isInScope(target)) {
+  const checked = toCommandTarget(target, HOST_OR_IP);
+  if (!checked.ok) {
+    return { success: false, target, entries: [], error: checked.error };
+  }
+  const host = checked.value;
+
+  if (!OID.test(oid)) {
+    return { success: false, target, entries: [], error: 'Invalid oid: expected a numeric OID or a MIB name (e.g., 1.3.6.1.2.1 or system)' };
+  }
+
+  if (!isInScope(host)) {
     return {
       success: false,
       target,
@@ -45,7 +60,10 @@ export async function snmpEnum(input: SnmpEnumInput): Promise<{
     return { success: false, target, entries: [], error: 'snmpwalk not found in WSL. Install: apt install snmp' };
   }
 
-  const args = [`-v${version}`, '-c', community, target, oid];
+  // snmpwalk takes the argument after -c as the community whatever it holds.
+  // An IPv6 address needs the udp6 transport, in brackets.
+  const agent = host.includes(':') ? `udp6:[${host}]` : host;
+  const args = [`-v${version}`, '-c', community, agent, oid];
   const result = await executeWSL('snmpwalk', args, { timeout });
 
   if (!result.success && !result.stdout) {

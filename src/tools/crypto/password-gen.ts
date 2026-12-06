@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { randomBytes } from 'crypto';
 import { getConfig, isInScope } from '../../config.js';
-import { extractHost } from '../../utils/url.js';
+import { parseHttpUrl } from '../../utils/url.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
 
 export const passwordGenSchema = z.object({
@@ -11,9 +11,9 @@ export const passwordGenSchema = z.object({
   count: z.number().default(10).describe('Number of passwords to generate'),
   charset: z.enum(['all', 'alpha', 'alphanum', 'hex']).default('all')
     .describe('Character set for random mode'),
-  url: z.string().optional().describe('Target URL for CeWL wordlist generation'),
-  minWordLength: z.number().default(6).describe('Minimum word length for CeWL'),
-  depth: z.number().default(2).describe('Spider depth for CeWL'),
+  url: z.string().optional().describe('Target http(s) URL for CeWL wordlist generation'),
+  minWordLength: z.number().int().min(1).max(64).default(6).describe('Minimum word length for CeWL'),
+  depth: z.number().int().min(0).max(5).default(2).describe('Spider depth for CeWL'),
   timeout: z.number().default(30000).describe('Timeout for CeWL in milliseconds'),
 });
 
@@ -58,9 +58,13 @@ export async function passwordGen(input: PasswordGenInput): Promise<{
     return { success: false, mode: 'wordlist', passwords: [], count: 0, error: 'URL required for wordlist mode' };
   }
 
-  const scopeHost = extractHost(url);
-  if (!isInScope(scopeHost)) {
-    return { success: false, mode: 'wordlist', passwords: [], count: 0, error: `Target ${scopeHost} is not in scope. Use vanguard_set_scope to add it.` };
+  // CeWL gets the normalized URL whose host is checked here.
+  const target = parseHttpUrl(url);
+  if (!target) {
+    return { success: false, mode: 'wordlist', passwords: [], count: 0, error: 'Invalid url: expected an http(s) URL (e.g., https://example.com/)' };
+  }
+  if (!isInScope(target.host)) {
+    return { success: false, mode: 'wordlist', passwords: [], count: 0, error: `Target ${target.host} is not in scope. Use vanguard_set_scope to add it.` };
   }
 
   const config = getConfig();
@@ -74,7 +78,7 @@ export async function passwordGen(input: PasswordGenInput): Promise<{
   }
 
   try {
-    const args = ['-d', String(depth), '-m', String(minWordLength), '-c', url];
+    const args = ['-d', String(depth), '-m', String(minWordLength), '-c', target.href];
     const result = await executeWSL('cewl', args, { timeout });
 
     if (!result.success && !result.stdout) {
@@ -92,7 +96,7 @@ export async function passwordGen(input: PasswordGenInput): Promise<{
       mode: 'wordlist',
       passwords: words,
       count: words.length,
-      source: `CeWL spider (depth=${depth}, minLength=${minWordLength}) from ${url}`,
+      source: `CeWL spider (depth=${depth}, minLength=${minWordLength}) from ${target.href}`,
     };
   } catch (err) {
     return {
