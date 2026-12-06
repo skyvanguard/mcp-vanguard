@@ -19,3 +19,24 @@ export function extractHost(url: string): string {
     return url;
   }
 }
+
+export interface HttpUrl {
+  /** The normalized URL: pass this to a program, so it fetches what was checked. */
+  href: string;
+  /** The host the request goes to, for the scope check. */
+  host: string;
+}
+
+/**
+ * Parse an absolute http(s) URL, for tools that hand a URL to a program.
+ * Anything else, including a scheme-less `example.com/path`, returns null.
+ */
+export function parseHttpUrl(raw: string): HttpUrl | null {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return { href: url.href, host: url.hostname };
+  } catch {
+    return null;
+  }
+}

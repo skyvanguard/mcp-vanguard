@@ -1,5 +1,5 @@
-import { posix } from 'node:path';
 import { z } from 'zod';
+import { isWordlistPath } from '../../utils/wordlist.js';
 import { isInScope } from '../../config.js';
 import { executeWindows, checkCommandExists } from '../../executor/windows.js';
 import { executeWSL, checkWSLCommandExists } from '../../executor/wsl.js';
@@ -36,13 +36,6 @@ const BUILTIN_WORDLISTS: Readonly<Record<string, string>> = {
   'directories': '/usr/share/seclists/Discovery/Web-Content/directory-list-2.3-medium.txt',
   'api': '/usr/share/seclists/Discovery/Web-Content/api/api-endpoints.txt'
 };
-
-// ffuf sends every line of the wordlist to the target and the results echo
-// them back, so a wordlist from anywhere else (~/.aws/credentials, /mnt/c/...)
-// would hand a local file to the target and to the caller. Hence one file,
-// under the standard wordlist directories, in plain characters: ffuf splits
-// `-w` on commas and reads `path:KEYWORD`, so neither `,` nor `:` may pass.
-const WORDLIST_PATH = /^\/usr\/share\/(?:seclists|wordlists)\/[A-Za-z0-9._+/-]*[A-Za-z0-9._+-]$/;
 
 // Shown when the Windows ffuf fails: it reads a Linux path such as
 // /usr/share/seclists/... from the root of the drive it runs on, which is
@@ -202,14 +195,14 @@ function resolveFfufUrl(raw: string): { value: string; host: string } | undefine
 
 /**
  * The full path of a built-in wordlist name, or `wordlist` itself if it is a
- * file path that WORDLIST_PATH accepts; otherwise `undefined`.
+ * file path that isWordlistPath accepts; otherwise `undefined`.
  */
 function resolveWordlist(wordlist: string): string | undefined {
   if (Object.hasOwn(BUILTIN_WORDLISTS, wordlist)) return BUILTIN_WORDLISTS[wordlist];
 
   // The normalize comparison refuses `..`, `.` and `//`, so the path stays
   // under the directory it names (symlinks there are root-owned and trusted).
-  return WORDLIST_PATH.test(wordlist) && posix.normalize(wordlist) === wordlist ? wordlist : undefined;
+  return isWordlistPath(wordlist) ? wordlist : undefined;
 }
 
 /** ffuf's arguments for an input whose URL and wordlist were already resolved. */
