@@ -311,7 +311,10 @@ npm run format     # Format code
 
 ### Command Execution Safety
 - **No Shell**: Programs start directly (`shell: false` on Windows, `wsl --exec` in WSL), so each argument reaches the program as one literal value
+- **Executable Lookup**: On Windows, programs start by their absolute path from the directories of `PATH`, never from the working directory
+- **Working Directory**: Every program starts in a new empty directory, removed after the run, never in the server's own working directory
 - **Command Allowlist**: Only permitted commands can execute via WSL or Windows
+- **File Inputs**: ffuf wordlists come only from `/usr/share/seclists/` or `/usr/share/wordlists/`, and nuclei templates only as relative paths, which resolve to the nuclei templates directory
 - **Timeout Protection**: Configurable timeouts per command
 
 ### Audit Logging
@@ -338,6 +341,9 @@ mcp-vanguard/
 │   │   └── tool.ts           # ToolDefinition interface
 │   ├── executor/
 │   │   ├── allowlist.ts      # Bare-name command allowlist check
+│   │   ├── command-path.ts   # Absolute PATH lookup (never the working directory)
+│   │   ├── process.ts        # Shared spawn (no shell, timeout, audit)
+│   │   ├── work-dir.ts       # New empty directory for each run
 │   │   ├── windows.ts        # Windows executor (no shell, allowlist)
 │   │   └── wsl.ts            # WSL bridge (wsl --exec, allowlist)
 │   ├── tools/

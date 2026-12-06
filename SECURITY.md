@@ -43,8 +43,11 @@ mcp-vanguard is designed for **authorized security testing only**. Users are res
 - **Permission Tiers**: Unknown tools are blocked; DANGEROUS tools need a scope, SAFE (passive) tools do not
 - **Rate Limiting**: Built-in controls to prevent abuse
 - **No Shell**: Programs start directly (`shell: false` on Windows, `wsl --exec` in WSL), so each argument reaches the program as one literal value and is never read by cmd.exe or bash
+- **Executable Lookup**: On Windows, programs (including `wsl.exe`) start by their absolute path from the directories of `PATH`, never from the working directory
+- **Working Directory**: Every program starts in a new empty directory, removed after the run, never in the server's own working directory
 - **Command Allowlists**: Only permitted commands can execute via executors
 - **Target Validation**: Scan targets must be a hostname, an IP address or a CIDR range; anything else is refused before a command line is built
+- **File Inputs**: ffuf wordlists come only from `/usr/share/seclists/` or `/usr/share/wordlists/`, and nuclei templates only as relative paths, which resolve to the nuclei templates directory
 - **Audit Logging**: All tool calls and security events are logged
 - **Safe Error Handling**: Sensitive data is masked in error messages
 
@@ -67,7 +70,7 @@ mcp-vanguard is designed for **authorized security testing only**. Users are res
 ### Command Allowlists
 
 **Windows Executor** (`executeWindows`):
-- nmap, ffuf, nuclei, where, ping, tracert, nslookup, ipconfig, netstat, curl
+- nmap, ffuf, nuclei, ping, tracert, nslookup, ipconfig, netstat, curl
 
 **WSL Executor** (`executeWSL`):
 - nmap, ffuf, nuclei, whois, dig, host, curl, wget, ping, traceroute, which, echo

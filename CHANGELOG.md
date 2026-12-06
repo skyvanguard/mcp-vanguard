@@ -30,17 +30,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `nuclei_scan` refuses a target with commas or spaces, which nuclei
     would split into several targets the scope check never saw, and passes
     nuclei the normalized URL or host whose scope it checked.
+  - Reported by Dmitry Sergeev (https://github.com/SergeevDmitry), found
+    with mcp-scanner (https://github.com/devlab-group/mcp-scanner).
 - `extractHost` no longer searches the text for a URL when the input does
   not parse as one. `evil.test/?u=https://in-scope.test` used to be checked
   as `in-scope.test` while the tool contacted `evil.test`; such input is
   now returned unchanged and fails the scope check. This affects every tool
   that checks the scope of a URL.
-  - Reported by Dmitry Sergeev (https://github.com/SergeevDmitry), found
-    with mcp-scanner (https://github.com/devlab-group/mcp-scanner).
 - Scope matching is exact: a target that is not a hostname, IP address or
   CIDR range is never in scope, and CIDR rules match by address
   containment. Before, `x & calc & .example.com` passed a scope of
   `example.com`, and any string containing a CIDR rule passed that rule.
+- On Windows, programs (including `wsl.exe`) are started by their absolute
+  path, looked up only in the directories of `PATH`. Node, like cmd.exe
+  before it, looks in the current directory first, so an `nmap.exe` or
+  `ping.exe` left in the server's working directory (for example a cloned
+  repository) ran instead of the real program. Affects every version up
+  to 2.7.0.
+- Every program starts in a new empty directory, created in the user's
+  temp folder for that run and removed afterwards, not in the server's
+  working directory. Programs read from their working directory: nuclei
+  looks there for a relative template path before its templates directory,
+  and Windows searches it for DLLs. On Windows the temp folder must be a
+  drive-letter path (not UNC). In WSL the program is started through
+  `env -C <directory> --`, which refuses to run it when it cannot enter
+  that directory; wsl.exe's own `--cd` and directory translation instead
+  fall back to `/` or the Linux home directory.
+- `vanguard_ffuf` reads wordlists only by built-in name or as one file
+  under `/usr/share/seclists/` or `/usr/share/wordlists/`. Any path was
+  accepted, and ffuf sends every line of the file to the target and echoes
+  it in the results, so a call could read a local file such as
+  `~/.aws/credentials` and send it to the target. Commas are refused too,
+  since ffuf splits `-w` on them. ffuf also gets the normalized URL whose
+  host was checked, and `FUZZ` is refused in the user name or password,
+  where a word could move the request to another host.
+- `vanguard_nuclei_scan` accepts only relative template paths made of
+  letters, digits, `.`, `_`, `-` and `/`, starting with a letter or digit: no
+  absolute paths, `..`, URLs, commas or spaces. Started in the empty
+  directory above, nuclei finds them in its templates directory.
 
 ### Changed
 - **Breaking:** DANGEROUS tools that take a target now refuse to run while
@@ -54,7 +81,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every entry is unusable the scope is left unchanged and the call fails.
 - **Breaking (Windows):** programs are started without `cmd.exe`, so
   `.cmd` / `.bat` shims are no longer found. Install nmap, ffuf and nuclei
-  as `.exe` files on the `PATH`.
+  as `.exe` files on the `PATH`. A tool whose program is only a shim now
+  falls back to WSL: `checkCommandExists` looks for an `.exe` or `.com` on
+  `PATH` instead of running `where`, which is no longer on the Windows
+  allowlist.
+- **Breaking:** `vanguard_ffuf` refuses wordlists outside the directories
+  above, URLs without `http://` or `https://`, and `FUZZ` outside the
+  URL's path or query (fuzzing the host name is not supported).
+  `vanguard_nuclei_scan` refuses absolute template paths, `..` and URLs.
+- **Breaking (WSL):** the distro needs GNU coreutils 8.28 or later, for
+  `env -C` (any current Kali, Debian or Ubuntu has it), and must mount the
+  Windows drive that holds the temp folder (the default `/mnt/<drive>`
+  automount). Otherwise every WSL command fails with exit code 125.
+- `vanguard_ffuf` runs ffuf in WSL when it is installed there, since its
+  wordlists are Linux paths, and the Windows ffuf otherwise. The Windows
+  ffuf reads `/usr/share/...` from the root of the temp folder's drive
+  (for example `C:\usr\share\seclists\`); its error says so when it fails.
+- `vanguard_nuclei_scan` reports a run that failed without output (for
+  example, WSL could not enter the work directory, or none could be
+  created) as a failure. It used to return success with no findings.
+- `executeWindows` starts programs only on Windows; on other systems it
+  reports the command as not found.
+- `executeWindows`, `executeWSL` and `executeWithRetry` no longer take a
+  `cwd` option, and both executors share one `runProcess`. A command that
+  cannot start (not on `PATH`, no work directory, refused by the OS) is
+  audit-logged once, with no exit code, and never rejects. At the timeout
+  a program gets SIGTERM, then SIGKILL 5 seconds later, and the call
+  returns even if a child the program started still holds its output.
+  `checkWSLAvailable` and `checkWSLDistroAvailable` now have the configured
+  timeout and are audit-logged.
 - `hash_crack` reports a John the Ripper failure instead of "Password not
   found in wordlist".
 - Removed the unused `escapeShellArg` and `escapeShellArgs` helpers.
