@@ -38,7 +38,6 @@ const TOOL_PHASES: Record<string, string> = {
   vanguard_command_inject_test: 'Exploitation',
   vanguard_hash_crack: 'Post-Exploitation',
   vanguard_jwt_attack: 'Post-Exploitation',
-  vanguard_container_escape: 'Post-Exploitation',
 };
 
 export async function timeline(input: TimelineInput): Promise<{

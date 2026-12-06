@@ -218,7 +218,6 @@ describe('Tool Permissions (via Registry)', () => {
     it('should return DANGEROUS for active container tools', () => {
       expect(registry.getPermission('vanguard_docker_socket')).toBe(PermissionTier.DANGEROUS);
       expect(registry.getPermission('vanguard_k8s_api')).toBe(PermissionTier.DANGEROUS);
-      expect(registry.getPermission('vanguard_container_escape')).toBe(PermissionTier.DANGEROUS);
       expect(registry.getPermission('vanguard_registry_enum')).toBe(PermissionTier.DANGEROUS);
     });
 

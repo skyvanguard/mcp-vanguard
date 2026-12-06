@@ -2,7 +2,6 @@ import { PermissionTier } from '../../config.js';
 import { ToolDefinition } from '../../types/tool.js';
 import { dockerSocketSchema, dockerSocket } from './docker-socket.js';
 import { k8sApiSchema, k8sApi } from './k8s-api.js';
-import { containerEscapeSchema, containerEscape } from './container-escape.js';
 import { registryEnumSchema, registryEnum } from './registry-enum.js';
 import { helmAuditSchema, helmAudit } from './helm-audit.js';
 
@@ -28,18 +27,6 @@ export const containerTools: ToolDefinition[] = [
     executionMode: 'native',
     requiresScope: true,
     tags: ['kubernetes', 'k8s', 'api', 'kubelet'],
-  },
-  {
-    name: 'vanguard_container_escape',
-    description: 'Check for container escape vectors (docker socket, privileged, capabilities, mounts). DANGEROUS: Active checks in WSL.',
-    category: 'container',
-    permission: PermissionTier.DANGEROUS,
-    schema: containerEscapeSchema,
-    handler: containerEscape,
-    executionMode: 'wsl',
-    wslCommands: ['bash'],
-    requiresScope: false,
-    tags: ['container', 'escape', 'breakout', 'docker'],
   },
   {
     name: 'vanguard_registry_enum',
