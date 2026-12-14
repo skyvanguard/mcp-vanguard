@@ -367,10 +367,39 @@ describe('smb_enum (smbclient)', () => {
     expect(runsOf('smbclient')).toEqual([['--list=example.com', '--no-pass']]);
   });
 
-  it('passes the credentials as one --user= argument, whatever they hold', async () => {
+  /** The environment smbclient was started with (the last spawn is smbclient). */
+  const smbclientEnv = (): NodeJS.ProcessEnv => spawnMock.mock.calls.at(-1)?.[2].env ?? {};
+
+  it('keeps the password out of the command line, in PASSWD, shared with WSL', async () => {
     await enumerate({ username: 'admin', password: "p'; id; -N" });
 
-    expect(runsOf('smbclient')).toEqual([['--list=example.com', "--user=admin%p'; id; -N"]]);
+    expect(runsOf('smbclient')).toEqual([['--list=example.com', '--user=admin']]);
+    expect(spawnMock.mock.calls.flatMap(([, argv]) => argv).join(' ')).not.toContain('id; -N');
+    expect(smbclientEnv().PASSWD).toBe("p'; id; -N");
+    expect(String(smbclientEnv().WSLENV).split(':')).toContain('PASSWD/u');
+  });
+
+  it('refuses a password with control characters, without repeating it', async () => {
+    for (const password of ['sekret\0x', 'sekret\nx']) {
+      const result = await enumerate({ username: 'admin', password });
+
+      expect(result.error).toBe('Invalid password: it cannot contain control characters');
+    }
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it('gives an empty password in --user, since an empty variable does not reach WSL', async () => {
+    await enumerate({ username: 'guest' });
+
+    expect(runsOf('smbclient')).toEqual([['--list=example.com', '--user=guest%']]);
+    expect(smbclientEnv().PASSWD).toBe(process.env.PASSWD);
+  });
+
+  it('sets no password variable for an anonymous listing', async () => {
+    await enumerate({ password: 'ignored' });
+
+    expect(runsOf('smbclient')).toEqual([['--list=example.com', '--no-pass']]);
+    expect(smbclientEnv().PASSWD).toBe(process.env.PASSWD);
   });
 
   it('never runs enum4linux', async () => {

@@ -52,6 +52,11 @@ export async function smbEnum(input: SmbEnumInput): Promise<{
     return { success: false, target, result: NO_SHARES, error: 'Invalid username: it cannot contain % or control characters' };
   }
 
+  // Checked here so that no later error can repeat the password.
+  if (/[\x00-\x1f]/.test(password)) {
+    return { success: false, target, result: NO_SHARES, error: 'Invalid password: it cannot contain control characters' };
+  }
+
   if (!isInScope(host)) {
     return {
       success: false,
@@ -71,10 +76,16 @@ export async function smbEnum(input: SmbEnumInput): Promise<{
   }
 
   // Each option is one argv entry in `--name=value` form, so no value can be
-  // read as another option. While smbclient runs, other processes in the
-  // distro can see the password in its command line.
-  const authArgs = username ? [`--user=${username}%${password}`] : ['--no-pass'];
-  const result = await executeWSL('smbclient', [`--list=${host}`, ...authArgs], { timeout });
+  // read as another option. The password is not among them: every process in
+  // the distro can read a command line, so it goes in PASSWD, which smbclient
+  // reads when --user gives no password. An empty password is no secret, and
+  // an empty variable does not reach WSL, so that one stays in --user.
+  const hasPassword = username !== '' && password !== '';
+  const user = hasPassword ? `--user=${username}` : `--user=${username}%`;
+  const result = await executeWSL('smbclient', [`--list=${host}`, username ? user : '--no-pass'], {
+    timeout,
+    env: hasPassword ? { PASSWD: password } : undefined
+  });
 
   const shares = parseSmbShares(result.stdout);
 
