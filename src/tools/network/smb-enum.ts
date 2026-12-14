@@ -76,16 +76,9 @@ export async function smbEnum(input: SmbEnumInput): Promise<{
   }
 
   // Each option is one argv entry in `--name=value` form, so no value can be
-  // read as another option. The password is not among them: every process in
-  // the distro can read a command line, so it goes in PASSWD, which smbclient
-  // reads when --user gives no password. An empty password is no secret, and
-  // an empty variable does not reach WSL, so that one stays in --user.
-  const hasPassword = username !== '' && password !== '';
-  const user = hasPassword ? `--user=${username}` : `--user=${username}%`;
-  const result = await executeWSL('smbclient', [`--list=${host}`, username ? user : '--no-pass'], {
-    timeout,
-    env: hasPassword ? { PASSWD: password } : undefined
-  });
+  // read as another option.
+  const auth = smbAuth(username, password);
+  const result = await executeWSL('smbclient', [`--list=${host}`, auth.arg], { timeout, env: auth.env });
 
   const shares = parseSmbShares(result.stdout);
 
@@ -97,6 +90,20 @@ export async function smbEnum(input: SmbEnumInput): Promise<{
   }
 
   return { success: true, target, result: { shares } };
+}
+
+/**
+ * How smbclient gets the credentials. The password is not an argument: every
+ * process in the distro can read a command line, so it goes in PASSWD, which
+ * smbclient reads when --user gives no password. An empty password is no
+ * secret, and an empty variable does not reach WSL, so that one stays in
+ * --user. Without a user name the listing is anonymous and any password is
+ * ignored.
+ */
+function smbAuth(username: string, password: string): { arg: string; env?: Record<string, string> } {
+  if (username === '') return { arg: '--no-pass' };
+  if (password === '') return { arg: `--user=${username}%` };
+  return { arg: `--user=${username}`, env: { PASSWD: password } };
 }
 
 function parseSmbShares(output: string): SmbShare[] {

@@ -368,7 +368,14 @@ describe('smb_enum (smbclient)', () => {
   });
 
   /** The environment smbclient was started with (the last spawn is smbclient). */
-  const smbclientEnv = (): NodeJS.ProcessEnv => spawnMock.mock.calls.at(-1)?.[2].env ?? {};
+  const smbclientEnv = (): NodeJS.ProcessEnv => {
+    const env = spawnMock.mock.calls.at(-1)?.[2].env;
+    if (!env) throw new Error('smbclient was not started');
+    return env;
+  };
+
+  /** Whether smbclient's Windows environment shares PASSWD with WSL. */
+  const sharesPasswd = (): boolean => String(smbclientEnv().WSLENV ?? '').split(':').includes('PASSWD/u');
 
   it('keeps the password out of the command line, in PASSWD, shared with WSL', async () => {
     await enumerate({ username: 'admin', password: "p'; id; -N" });
@@ -376,7 +383,7 @@ describe('smb_enum (smbclient)', () => {
     expect(runsOf('smbclient')).toEqual([['--list=example.com', '--user=admin']]);
     expect(spawnMock.mock.calls.flatMap(([, argv]) => argv).join(' ')).not.toContain('id; -N');
     expect(smbclientEnv().PASSWD).toBe("p'; id; -N");
-    expect(String(smbclientEnv().WSLENV).split(':')).toContain('PASSWD/u');
+    expect(sharesPasswd()).toBe(true);
   });
 
   it('refuses a password with control characters, without repeating it', async () => {
@@ -392,14 +399,15 @@ describe('smb_enum (smbclient)', () => {
     await enumerate({ username: 'guest' });
 
     expect(runsOf('smbclient')).toEqual([['--list=example.com', '--user=guest%']]);
-    expect(smbclientEnv().PASSWD).toBe(process.env.PASSWD);
+    expect(sharesPasswd()).toBe(false);
   });
 
   it('sets no password variable for an anonymous listing', async () => {
     await enumerate({ password: 'ignored' });
 
     expect(runsOf('smbclient')).toEqual([['--list=example.com', '--no-pass']]);
-    expect(smbclientEnv().PASSWD).toBe(process.env.PASSWD);
+    expect(sharesPasswd()).toBe(false);
+    expect(Object.values(smbclientEnv())).not.toContain('ignored');
   });
 
   it('never runs enum4linux', async () => {

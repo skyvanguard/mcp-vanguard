@@ -54,7 +54,8 @@ function toWslEnvironment(env: Record<string, string>): Record<string, string> {
  *
  * `env` sets variables for the Linux program (see `toWslEnvironment`). Use
  * it for a secret: every process in the distro can read a command line, but
- * a program's environment only its own user.
+ * a program's environment only its own user. The names must come from tool
+ * code, never from a caller: a name such as LD_PRELOAD changes what runs.
  */
 export async function executeWSL(
   command: string,
