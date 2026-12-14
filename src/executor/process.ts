@@ -28,8 +28,14 @@ export function notStarted(stderr: string, audit?: AuditInfo): ExecutionResult {
   return { success: false, stdout: '', stderr, exitCode: null, timedOut: false };
 }
 
-// After the timeout's SIGTERM, how long to wait before SIGKILL and giving up.
+// After a SIGTERM, how long to wait before SIGKILL and giving up.
 const DEFAULT_KILL_GRACE_MS = 5000;
+
+// The most output kept from each of stdout and stderr. What a program prints
+// often comes from the target it scans, so it cannot be allowed to fill memory.
+const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+
+type OutputStream = 'stdout' | 'stderr';
 
 export interface ProcessOptions extends AuditInfo {
   /** The directory to start in (see `withWorkDirectory`). */
@@ -39,6 +45,8 @@ export interface ProcessOptions extends AuditInfo {
   timeout: number;
   /** How long a killed program gets to exit (default 5 s). */
   killGraceMs?: number;
+  /** Kill the program, and discard its output, when stdout or stderr passes this many bytes (default 16 MiB each). */
+  maxOutputBytes?: number;
 }
 
 /**
@@ -50,6 +58,11 @@ export interface ProcessOptions extends AuditInfo {
  * At the timeout the program gets SIGTERM, then SIGKILL after the grace
  * period. If its output pipes are still open then (a child it started holds
  * them), the result is returned anyway rather than waiting forever.
+ *
+ * A program that writes more than `maxOutputBytes` to stdout or to stderr is
+ * killed the same way and its output is discarded: the result is a failure
+ * with no stdout, whose stderr gives the reason. Callers treat any stdout as
+ * a usable result, so output cut at the limit must not reach them.
  */
 export function runProcess(file: string, args: string[], options: ProcessOptions): Promise<ExecutionResult> {
   return new Promise((resolve) => {
@@ -67,9 +80,14 @@ export function runProcess(file: string, args: string[], options: ProcessOptions
       return;
     }
 
-    let stdout = '';
-    let stderr = '';
+    const maxOutputBytes = Math.max(0, options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES);
+    // Kept as bytes and decoded once at the end, so a character split across
+    // two chunks is read whole.
+    const chunks: Record<OutputStream, Buffer[]> = { stdout: [], stderr: [] };
+    const outputBytes: Record<OutputStream, number> = { stdout: 0, stderr: 0 };
+    const text = (stream: OutputStream): string => Buffer.concat(chunks[stream]).toString().trim();
     let timedOut = false;
+    let overOutputLimit = false;
     let settled = false;
     let graceId: NodeJS.Timeout | undefined;
 
@@ -84,31 +102,56 @@ export function runProcess(file: string, args: string[], options: ProcessOptions
     const finish = (code: number | null): void => {
       if (settled) return;
       auditLogger.logCommandExecution(options.auditName, options.auditArgs, code, Date.now() - options.startTime);
+      const stderr = text('stderr');
       settle({
-        success: code === 0 && !timedOut,
-        stdout: stdout.trim(),
-        stderr: stderr.trim(),
+        success: code === 0 && !timedOut && !overOutputLimit,
+        stdout: text('stdout'),
+        stderr: overOutputLimit
+          ? `Stopped: the program wrote more than ${maxOutputBytes} bytes of output.\n${stderr}`.trim()
+          : stderr,
         exitCode: code,
         timedOut
       });
     };
 
-    const timeoutId = setTimeout(() => {
-      timedOut = true;
+    // SIGTERM now, SIGKILL after the grace period, and then stop waiting.
+    const kill = (): void => {
+      if (graceId !== undefined) return;
       proc.kill('SIGTERM');
       graceId = setTimeout(() => {
         proc.kill('SIGKILL');
         finish(null);
       }, options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
+    };
+
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      kill();
     }, options.timeout);
 
-    proc.stdout.on('data', (data) => {
-      stdout += data.toString();
-    });
+    // Keeps the part of the chunk that fits under the limit. The first chunk
+    // that does not fit kills the program and discards what was collected.
+    // The streams have no encoding set, so each chunk is a Buffer.
+    const collect = (stream: OutputStream) => (data: Buffer): void => {
+      if (overOutputLimit) return;
+      const kept = data.subarray(0, maxOutputBytes - outputBytes[stream]);
+      if (kept.length > 0) {
+        chunks[stream].push(kept);
+        outputBytes[stream] += kept.length;
+      }
+      // A program already killed by the timeout stays a timeout: what it
+      // writes past the limit while it exits is only dropped.
+      if (kept.length === data.length || timedOut) return;
+      overOutputLimit = true;
+      chunks.stdout = [];
+      chunks.stderr = [];
+      // The run now ends within the grace period, so it is not also a timeout.
+      clearTimeout(timeoutId);
+      kill();
+    };
 
-    proc.stderr.on('data', (data) => {
-      stderr += data.toString();
-    });
+    proc.stdout.on('data', collect('stdout'));
+    proc.stderr.on('data', collect('stderr'));
 
     proc.on('close', finish);
 
@@ -116,7 +159,7 @@ export function runProcess(file: string, args: string[], options: ProcessOptions
       if (proc.pid !== undefined) {
         // The program is running (for example, killing it failed): keep the
         // error; 'close' or the grace period ends the run.
-        stderr += `\n${err.message}`;
+        chunks.stderr.push(Buffer.from(`\n${err.message}`));
         return;
       }
       // It never started. Node may still emit 'close', which is then ignored.

@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A test now fails when a tool declares or calls a WSL program that is not
   on the allowlist, calls `executeWSL` with a program that is not a string
   literal, or runs `cat` from any tool other than `vanguard_helm_audit`.
+- A program may write up to 16 MiB to stdout and 16 MiB to stderr. One that
+  writes more is stopped, its output is discarded, and the run is reported
+  as failed with that reason. Output was collected without a limit, and
+  much of it comes from the target (banners, responses, share names), so a
+  hostile target could make the server run out of memory. The output is
+  discarded, not cut, because tools would read cut output as a complete
+  result.
 
 ### Removed
 - **Breaking:** `vanguard_container_escape`. It inspected the WSL distro the
@@ -67,6 +74,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vanguard_hash_crack` reads the result with the format the hash was
   cracked as (`john --show` without it reports nothing cracked), and says
   when john guessed the hash type, as it does with 32 hex digits (LM).
+
+### Fixed
+- Program output is decoded once it is complete. A non-ASCII character
+  whose bytes arrived in two reads (for example in a share or host name)
+  came out as replacement characters.
 
 ## [2.8.0] - 2026-12-14
 

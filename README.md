@@ -315,6 +315,7 @@ npm run format     # Format code
 - **Command Allowlist**: Only permitted commands can execute via WSL or Windows
 - **File Inputs**: ffuf wordlists come only from `/usr/share/seclists/` or `/usr/share/wordlists/`, and nuclei templates only as relative paths, which resolve to the nuclei templates directory
 - **Timeout Protection**: Configurable timeouts per command
+- **Output Limit**: A program that writes more than 16 MiB to stdout or to stderr is stopped and its output discarded, so a target cannot fill the server's memory
 
 ### Audit Logging
 - All tool calls are logged with timestamps and duration
@@ -341,7 +342,7 @@ mcp-vanguard/
 │   ├── executor/
 │   │   ├── allowlist.ts      # Bare-name command allowlist check
 │   │   ├── command-path.ts   # Absolute PATH lookup (never the working directory)
-│   │   ├── process.ts        # Shared spawn (no shell, timeout, audit)
+│   │   ├── process.ts        # Shared spawn (no shell, timeout, output limit, audit)
 │   │   ├── work-dir.ts       # New empty directory for each run
 │   │   ├── windows.ts        # Windows executor (no shell, allowlist)
 │   │   └── wsl.ts            # WSL bridge (wsl --exec, allowlist)
