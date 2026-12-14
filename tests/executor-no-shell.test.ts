@@ -69,6 +69,51 @@ describe('executors start programs without a shell', () => {
     expect(options.shell).toBeFalsy();
   });
 
+  it('executeWSL names its env variables in WSLENV, after the ones already shared', async () => {
+    vi.stubEnv('WSLENV', 'EXISTING/p');
+
+    await executeWSL('dig', ['example.com'], { env: { SECRET: 'a b%c' } });
+
+    const [, args, options] = spawnMock.mock.calls[0];
+    expect(options.env).toMatchObject({ SECRET: 'a b%c', WSLENV: 'EXISTING/p:SECRET/u' });
+    expect(args.join(' ')).not.toContain('a b%c');
+  });
+
+  it('executeWSL replaces an inherited WSLENV entry for the same name, whatever its flags', async () => {
+    vi.stubEnv('WSLENV', 'SECRET/p:OTHER:');
+
+    await executeWSL('dig', ['example.com'], { env: { SECRET: 'x' } });
+
+    expect(spawnMock.mock.calls[0][2].env).toMatchObject({ WSLENV: 'OTHER:SECRET/u' });
+  });
+
+  it('executeWSL leaves WSLENV alone when it has no env', async () => {
+    vi.stubEnv('WSLENV', 'EXISTING/p');
+
+    await executeWSL('dig', ['example.com']);
+
+    expect(spawnMock.mock.calls[0][2].env).toMatchObject({ WSLENV: 'EXISTING/p' });
+  });
+
+  it('executeWSL refuses an env value with a NUL byte, without repeating the value', async () => {
+    const result = await executeWSL('dig', ['example.com'], { env: { SECRET: 'sekret\0x' } });
+
+    expect(result).toMatchObject({ success: false, exitCode: -1 });
+    expect(result.stderr).toContain('SECRET');
+    expect(result.stderr).not.toContain('sekret');
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it('executeWSL refuses env names that WSLENV cannot carry, without spawning', async () => {
+    for (const name of ['A:B', 'A/u', 'WSLENV', 'wslenv', '1A', 'A B', '']) {
+      const result = await executeWSL('dig', ['example.com'], { env: { [name]: 'x' } });
+
+      expect(result).toMatchObject({ success: false, exitCode: -1 });
+      expect(result.stderr).toContain('Invalid environment variable name');
+    }
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
   it('refuses commands that are not allowlisted, without spawning', async () => {
     const win = await executeWindows('powershell', ['-Command', 'calc']);
     const wsl = await executeWSL('bash', ['-c', 'id']);

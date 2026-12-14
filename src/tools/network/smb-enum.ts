@@ -52,6 +52,11 @@ export async function smbEnum(input: SmbEnumInput): Promise<{
     return { success: false, target, result: NO_SHARES, error: 'Invalid username: it cannot contain % or control characters' };
   }
 
+  // Checked here so that no later error can repeat the password.
+  if (/[\x00-\x1f]/.test(password)) {
+    return { success: false, target, result: NO_SHARES, error: 'Invalid password: it cannot contain control characters' };
+  }
+
   if (!isInScope(host)) {
     return {
       success: false,
@@ -71,10 +76,9 @@ export async function smbEnum(input: SmbEnumInput): Promise<{
   }
 
   // Each option is one argv entry in `--name=value` form, so no value can be
-  // read as another option. While smbclient runs, other processes in the
-  // distro can see the password in its command line.
-  const authArgs = username ? [`--user=${username}%${password}`] : ['--no-pass'];
-  const result = await executeWSL('smbclient', [`--list=${host}`, ...authArgs], { timeout });
+  // read as another option.
+  const auth = smbAuth(username, password);
+  const result = await executeWSL('smbclient', [`--list=${host}`, auth.arg], { timeout, env: auth.env });
 
   const shares = parseSmbShares(result.stdout);
 
@@ -86,6 +90,20 @@ export async function smbEnum(input: SmbEnumInput): Promise<{
   }
 
   return { success: true, target, result: { shares } };
+}
+
+/**
+ * How smbclient gets the credentials. The password is not an argument: every
+ * process in the distro can read a command line, so it goes in PASSWD, which
+ * smbclient reads when --user gives no password. An empty password is no
+ * secret, and an empty variable does not reach WSL, so that one stays in
+ * --user. Without a user name the listing is anonymous and any password is
+ * ignored.
+ */
+function smbAuth(username: string, password: string): { arg: string; env?: Record<string, string> } {
+  if (username === '') return { arg: '--no-pass' };
+  if (password === '') return { arg: `--user=${username}%` };
+  return { arg: `--user=${username}`, env: { PASSWD: password } };
 }
 
 function parseSmbShares(output: string): SmbShare[] {
