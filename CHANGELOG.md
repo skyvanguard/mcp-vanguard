@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A test now fails when a tool declares or calls a WSL program that is not
   on the allowlist, calls `executeWSL` with a program that is not a string
   literal, or runs `cat` from any tool other than `vanguard_helm_audit`.
+- `vanguard_smb_enum` gives smbclient the password in the `PASSWD`
+  environment variable, not in `--user=<user>%<password>`. Every process in
+  the WSL distro can read a command line; only the same user can read a
+  program's environment. For this, the `env` option of `executeWSL` now
+  reaches the Linux program: wsl.exe passes on only the variables that
+  `WSLENV` names, so each one is added to it.
 - A program may write up to 16 MiB to stdout and 16 MiB to stderr. One that
   writes more is stopped, its output is discarded, and the run is reported
   as failed with that reason. Output was collected without a limit, and

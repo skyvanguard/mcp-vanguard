@@ -21,6 +21,24 @@ export function getWSLAllowlist(): string[] {
   return [...WSL_COMMAND_ALLOWLIST];
 }
 
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * The Windows environment that carries `env` to the Linux program. wsl.exe
+ * passes on only the variables that WSLENV names; `/u` shares a variable
+ * from Windows to WSL and not back. Windows has no empty variables, so an
+ * empty value does not arrive.
+ */
+function toWslEnvironment(env: Record<string, string>): Record<string, string> {
+  const names = Object.keys(env);
+  // An inherited entry for one of these names could carry other flags, such
+  // as `/p`, which rewrites the value as a path.
+  const inherited = (process.env.WSLENV ?? '')
+    .split(':')
+    .filter(entry => entry !== '' && !names.includes(entry.split('/')[0]));
+  return { ...env, WSLENV: [...inherited, ...names.map(name => `${name}/u`)].join(':') };
+}
+
 /**
  * Run an allowlisted program inside a WSL distro.
  *
@@ -33,6 +51,11 @@ export function getWSLAllowlist(): string[] {
  * shell), which enters the run's empty directory or exits with 125 without
  * running it. wsl.exe's own `--cd` and working-directory translation do not
  * fail: they fall back to `/` or the Linux home directory.
+ *
+ * `env` sets variables for the Linux program (see `toWslEnvironment`). Use
+ * it for a secret: every process in the distro can read a command line, but
+ * a program's environment only its own user. The names must come from tool
+ * code, never from a caller: a name such as LD_PRELOAD changes what runs.
  */
 export async function executeWSL(
   command: string,
@@ -59,9 +82,31 @@ export async function executeWSL(
     };
   }
 
+  const env = options.env ?? {};
+  const badName = Object.keys(env).find(name => !ENV_NAME.test(name) || name.toUpperCase() === 'WSLENV');
+  // spawn refuses a NUL in a value, with an error that repeats the value.
+  const badValue = Object.keys(env).find(name => env[name].includes('\0'));
+  if (badName !== undefined || badValue !== undefined) {
+    return {
+      success: false,
+      stdout: '',
+      stderr: badName !== undefined
+        ? `Invalid environment variable name for WSL: ${badName}`
+        : `Invalid value for the WSL environment variable ${badValue}: it cannot contain a NUL byte`,
+      exitCode: -1,
+      timedOut: false
+    };
+  }
+
   return runWsl(
     linuxWorkDir => ['-d', distro, '--exec', 'env', '-C', linuxWorkDir, '--', command, ...args],
-    { env: options.env, timeout, auditName: `wsl:${command}`, auditArgs: args, startTime }
+    {
+      env: Object.keys(env).length > 0 ? toWslEnvironment(env) : undefined,
+      timeout,
+      auditName: `wsl:${command}`,
+      auditArgs: args,
+      startTime
+    }
   );
 }
 
